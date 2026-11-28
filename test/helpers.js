@@ -9,16 +9,16 @@ process.env.FREVERS_LOG_FILE = path.join(os.tmpdir(), 'frevers-test-server.log')
 export const PASSWORD1 = 'test-password-one';
 export const PASSWORD2 = 'test-password-two';
 
-export async function startTestServer() {
+export async function startTestServer({ seed } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'frevers-test-'));
   const app = createApp({
     dbPath: path.join(dir, 'test.db'),
-    seed: {
-      user1: 'fffoxie',
-      user2: 'friend',
+    seed: seed === undefined ? {
+      user1: 'creator1',
+      user2: 'creator2',
       password1: PASSWORD1,
       password2: PASSWORD2
-    }
+    } : seed
   });
   const server = app.server;
   await new Promise((resolve, reject) => {
@@ -47,7 +47,7 @@ export function basicAuthHeader() {
   return `Basic ${Buffer.from('Server:test-secret').toString('base64')}`;
 }
 
-export async function login(baseUrl, username = 'fffoxie', password = PASSWORD1) {
+export async function login(baseUrl, username = 'creator1', password = PASSWORD1) {
   const response = await fetch(`${baseUrl}/connect/token`, {
     method: 'POST',
     headers: {

@@ -92,20 +92,16 @@ If you want to compile a brand-new APK from C#/Unity source on a desktop PC:
 
 ---
 
-## 3. Logging In & Creating Accounts
+## 3. Accounts, Admin Privileges & Easy Alt Switching
 
-When `setup-termux.sh` (or `node src/seed.js`) initializes the database for the first time, two local accounts are created:
+FreverS starts completely clean with **zero hardcoded accounts** (no `fffoxie` or `friend` accounts exist). Because this is **your own private server**, every account you create automatically receives full **Admin** privileges (`IsAdmin`, `IsEmployee`, `IsModerator`, `IsQA`, `IsArtist`, `IsStarCreator`, unlocked Season Pass, and free Coins/Gems/Catalog):
 
-* `fffoxie`
-* `friend`
-
-View their randomly generated passwords (unless you set `FREVERS_USER1_PASSWORD` / `FREVERS_USER2_PASSWORD` beforehand):
-
-```bash
-cat data/generated-credentials.txt
-```
-
-You can also register brand-new accounts directly inside the Frever app (`POST /Account/Register` or `RegisterTemporaryAccount`) — every new account automatically receives a starter character, unlocked assets, unlocked Season Pass, and free Coins/Gems.
+* **Create Unlimited Accounts & Alts:**
+  * Sign up directly inside the Frever app (`POST /Account/Register` or `RegisterTemporaryAccount`).
+  * Or open the Browser Dashboard (`http://127.0.0.1:3000/dashboard`) -> **Accounts** tab to create custom accounts or one-click `+ Quick Alt` accounts (`alt_1`, `alt_2`, ...).
+* **Easy Account Switching:**
+  * Click **Switch** next to any account in Dashboard -> **Accounts** to switch your active Admin account with one click.
+  * Or via API: `POST /Account/Switch` with `{ "username": "alt_1" }` (or `{ "userId": 2 }`) to receive fresh OAuth tokens for any account immediately.
 
 ---
 

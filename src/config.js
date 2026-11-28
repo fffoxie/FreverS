@@ -41,8 +41,8 @@ export const config = {
     FreverMaxVersion: process.env.FREVERS_MAX_VERSION || '99.99.99'
   },
   seed: {
-    user1: process.env.FREVERS_USER1 || 'fffoxie',
-    user2: process.env.FREVERS_USER2 || 'friend',
+    user1: process.env.FREVERS_USER1 || '',
+    user2: process.env.FREVERS_USER2 || '',
     password1: process.env.FREVERS_USER1_PASSWORD || '',
     password2: process.env.FREVERS_USER2_PASSWORD || ''
   },

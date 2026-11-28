@@ -47,13 +47,19 @@ export function openDatabase(dbPath = config.dbPath) {
       group_id INTEGER NOT NULL UNIQUE,
       password_salt TEXT NOT NULL,
       password_hash TEXT NOT NULL,
-      is_employee INTEGER NOT NULL DEFAULT 0,
-      is_qa INTEGER NOT NULL DEFAULT 0,
-      is_moderator INTEGER NOT NULL DEFAULT 0,
-      is_artist INTEGER NOT NULL DEFAULT 0,
+      is_admin INTEGER NOT NULL DEFAULT 1,
+      is_employee INTEGER NOT NULL DEFAULT 1,
+      is_qa INTEGER NOT NULL DEFAULT 1,
+      is_moderator INTEGER NOT NULL DEFAULT 1,
+      is_artist INTEGER NOT NULL DEFAULT 1,
       main_character_id INTEGER,
       onboarding_completed INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS server_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT
     );
 
     CREATE TABLE IF NOT EXISTS refresh_tokens (
@@ -304,6 +310,7 @@ export function openDatabase(dbPath = config.dbPath) {
   `);
 
   // Safe migrations for existing databases
+  ensureColumn(db, 'users', 'is_admin', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn(db, 'users', 'bio', "TEXT NOT NULL DEFAULT ''");
   ensureColumn(db, 'users', 'bio_links', "TEXT NOT NULL DEFAULT '{}'");
   ensureColumn(db, 'users', 'birth_date', 'TEXT');
@@ -314,7 +321,7 @@ export function openDatabase(dbPath = config.dbPath) {
   ensureColumn(db, 'users', 'hard_currency', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn(db, 'users', 'xp', 'INTEGER NOT NULL DEFAULT 0');
   ensureColumn(db, 'users', 'level', 'INTEGER NOT NULL DEFAULT 1');
-  ensureColumn(db, 'users', 'is_star_creator', 'INTEGER NOT NULL DEFAULT 0');
+  ensureColumn(db, 'users', 'is_star_creator', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn(db, 'users', 'onboarding_tasks_completed', 'INTEGER NOT NULL DEFAULT 1');
   ensureColumn(db, 'users', 'parent_email', 'TEXT');
   ensureColumn(db, 'users', 'parent_age_validated', 'INTEGER NOT NULL DEFAULT 1');
@@ -326,30 +333,183 @@ export function openDatabase(dbPath = config.dbPath) {
   ensureColumn(db, 'users', 'status_online_at', 'TEXT');
   ensureColumn(db, 'users', 'is_premium', 'INTEGER NOT NULL DEFAULT 1');
 
+  // Remove legacy hardcoded seed accounts ('fffoxie', 'friend') if present
+  const legacy = db.prepare("SELECT id, group_id FROM users WHERE LOWER(username) IN ('fffoxie', 'friend')").all();
+  if (legacy.length > 0) {
+    for (const row of legacy) {
+      db.prepare('DELETE FROM characters WHERE group_id = ?').run(row.group_id);
+      db.prepare('DELETE FROM crew_members WHERE group_id = ?').run(row.group_id);
+      db.prepare('DELETE FROM chat_members WHERE group_id = ?').run(row.group_id);
+      db.prepare('DELETE FROM users WHERE id = ?').run(row.id);
+    }
+  }
+
+  // Every account on this private local server has full Admin permissions
+  db.exec(`
+    UPDATE users
+    SET is_admin = 1,
+        is_employee = 1,
+        is_qa = 1,
+        is_moderator = 1,
+        is_artist = 1,
+        is_star_creator = 1,
+        is_premium = 1
+    WHERE is_admin = 0
+       OR is_employee = 0
+       OR is_qa = 0
+       OR is_moderator = 0
+       OR is_artist = 0
+       OR is_star_creator = 0
+       OR is_premium = 0;
+  `);
+
   return db;
 }
 
-export function seedLocalContent(db) {
-  const charCount = db.prepare('SELECT COUNT(*) AS n FROM characters').get().n;
-  if (charCount === 0) {
-    const users = db.prepare('SELECT id, username, group_id FROM users ORDER BY id').all();
-    const insertChar = db.prepare(`
-      INSERT INTO characters (group_id, name, gender_id, race_id, character_style_id, universe_id, access, is_frever_star, uma_recipe, wardrobe_ids, files)
-      VALUES (?, ?, ?, 1, 1, 1, 0, ?, ?, ?, ?)
-    `);
-    const updateMain = db.prepare('UPDATE users SET main_character_id = ? WHERE id = ? AND main_character_id IS NULL');
-    for (const u of users) {
-      const info = insertChar.run(
-        u.group_id,
-        `${u.username}`,
-        1,
-        0,
+export function nextAvailableGroupId(db) {
+  const row = db.prepare('SELECT COALESCE(MAX(group_id), 0) AS maxGroup FROM users').get();
+  let next = Number(row?.maxGroup || 0) + 1;
+  while (next === 1000 || next === 1001) {
+    next += 1;
+  }
+  return next;
+}
+
+export function getActiveAccountId(db) {
+  const row = db.prepare("SELECT value FROM server_settings WHERE key = 'active_account_id'").get();
+  if (row && row.value) {
+    const id = Number(row.value);
+    const exists = db.prepare('SELECT id FROM users WHERE id = ?').get(id);
+    if (exists) return id;
+  }
+  const first = db.prepare('SELECT id FROM users ORDER BY id LIMIT 1').get();
+  return first ? Number(first.id) : null;
+}
+
+export function setActiveAccountId(db, userId) {
+  if (userId === null || userId === undefined) {
+    db.prepare("DELETE FROM server_settings WHERE key = 'active_account_id'").run();
+    return null;
+  }
+  db.prepare(
+    `INSERT INTO server_settings (key, value) VALUES ('active_account_id', ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value`
+  ).run(String(userId));
+  return Number(userId);
+}
+
+export function ensureUserStarterData(db, user) {
+  if (!user) return null;
+  let current = user;
+  if (!current.main_character_id) {
+    const info = db
+      .prepare(
+        `INSERT INTO characters (group_id, name, gender_id, race_id, character_style_id, universe_id, access, is_frever_star, uma_recipe, wardrobe_ids, files)
+         VALUES (?, ?, ?, 1, 1, 1, 0, 0, ?, ?, '[]')`
+      )
+      .run(
+        current.group_id,
+        current.nickname || current.username,
+        current.gender_id || 1,
         JSON.stringify({ raceId: 1, dna: [] }),
-        JSON.stringify([1001, 1296, 2200]),
-        JSON.stringify([])
+        JSON.stringify([1001, 1296, 2200])
       );
-      updateMain.run(Number(info.lastInsertRowid), u.id);
+    db.prepare('UPDATE users SET main_character_id = ? WHERE id = ?').run(Number(info.lastInsertRowid), current.id);
+    current = findUserById(db, current.id);
+  }
+  const crew = db.prepare("SELECT id, chat_id FROM crews WHERE name = 'Frever Local' LIMIT 1").get();
+  if (crew) {
+    const memberCount = db.prepare('SELECT COUNT(*) AS n FROM crew_members WHERE crew_id = ?').get(crew.id).n;
+    db.prepare('INSERT OR IGNORE INTO crew_members (crew_id, group_id, role_id, status) VALUES (?, ?, ?, ?)').run(
+      crew.id,
+      current.group_id,
+      memberCount === 0 ? 1 : 4,
+      'member'
+    );
+    if (crew.chat_id) {
+      db.prepare('INSERT OR IGNORE INTO chat_members (chat_id, group_id) VALUES (?, ?)').run(crew.chat_id, current.group_id);
     }
+  }
+  return current;
+}
+
+export function createLocalAccount(
+  db,
+  {
+    username,
+    password = 'localpass',
+    nickname = null,
+    email = null,
+    birthDate = null,
+    genderId = 1,
+    country = 'US',
+    language = 'en',
+    allowDataCollection = 0,
+    analyticsEnabled = 0
+  } = {}
+) {
+  const cleanName = String(username || '').trim() || `alt_${Date.now()}`;
+  const cleanNick = String(nickname || cleanName).trim() || cleanName;
+  const cleanEmail = email || `${cleanName}@localhost`;
+  const groupId = nextAvailableGroupId(db);
+  const { salt, hash } = hashPassword(password || 'localpass');
+
+  const info = db
+    .prepare(
+      `INSERT INTO users (
+         username, nickname, email, group_id, password_salt, password_hash,
+         is_admin, is_employee, is_qa, is_moderator, is_artist, is_star_creator, is_premium,
+         birth_date, gender_id, country, language, data_collection_enabled, analytics_enabled, invitation_code
+       )
+       VALUES (?, ?, ?, ?, ?, ?, 1, 1, 1, 1, 1, 1, 1, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .run(
+      cleanName,
+      cleanNick,
+      cleanEmail,
+      groupId,
+      salt,
+      hash,
+      birthDate,
+      Number.isFinite(Number(genderId)) ? Number(genderId) : 1,
+      country || 'US',
+      language || 'en',
+      allowDataCollection ? 1 : 0,
+      analyticsEnabled ? 1 : 0,
+      `${cleanName}-invite`
+    );
+
+  const created = ensureUserStarterData(db, findUserById(db, Number(info.lastInsertRowid)));
+  if (!db.prepare("SELECT value FROM server_settings WHERE key = 'active_account_id'").get()) {
+    setActiveAccountId(db, created.id);
+  }
+  return created;
+}
+
+export function deleteAccountById(db, userId) {
+  const user = findUserById(db, Number(userId));
+  if (!user) return false;
+  db.prepare('DELETE FROM characters WHERE group_id = ?').run(user.group_id);
+  db.prepare('DELETE FROM crew_members WHERE group_id = ?').run(user.group_id);
+  db.prepare('DELETE FROM chat_members WHERE group_id = ?').run(user.group_id);
+  db.prepare('DELETE FROM followers WHERE follower_group_id = ? OR following_group_id = ?').run(user.group_id, user.group_id);
+  db.prepare('DELETE FROM users WHERE id = ?').run(user.id);
+  const currentActive = db.prepare("SELECT value FROM server_settings WHERE key = 'active_account_id'").get();
+  if (currentActive && Number(currentActive.value) === Number(user.id)) {
+    const fallback = db.prepare('SELECT id FROM users ORDER BY id LIMIT 1').get();
+    setActiveAccountId(db, fallback ? Number(fallback.id) : null);
+  }
+  return true;
+}
+
+export function seedLocalContent(db) {
+  const presetCharsExist = db.prepare('SELECT COUNT(*) AS n FROM characters WHERE group_id IN (1000, 1001)').get().n;
+  const insertChar = db.prepare(`
+    INSERT INTO characters (group_id, name, gender_id, race_id, character_style_id, universe_id, access, is_frever_star, uma_recipe, wardrobe_ids, files)
+    VALUES (?, ?, ?, 1, 1, 1, 0, ?, ?, ?, ?)
+  `);
+
+  if (presetCharsExist === 0) {
     // Seed Star Creator & Public Style Preset characters with real FriendFactory wardrobe IDs
     const presetChars = [
       { groupId: 1001, name: 'Star Creator', genderId: 2, isStar: 1, wardrobes: [1001, 1296, 2200, 2900] },
@@ -373,52 +533,60 @@ export function seedLocalContent(db) {
   const crewCount = db.prepare('SELECT COUNT(*) AS n FROM crews').get().n;
   if (crewCount === 0) {
     const chatInfo = db.prepare('INSERT INTO chats (title, type) VALUES (?, 1)').run('Frever Local Crew');
-    const crewInfo = db
-      .prepare(
-        'INSERT INTO crews (name, description, message_of_day, is_public, language_id, trophy_score, chat_id) VALUES (?, ?, ?, 1, 1, 500, ?)'
-      )
-      .run('Frever Local', 'Local private server community crew', 'Welcome to FreverS local server!', Number(chatInfo.lastInsertRowid));
-    const users = db.prepare('SELECT group_id FROM users ORDER BY id').all();
-    const insertMember = db.prepare('INSERT OR IGNORE INTO crew_members (crew_id, group_id, role_id, status) VALUES (?, ?, ?, ?)');
-    const insertChatMember = db.prepare('INSERT OR IGNORE INTO chat_members (chat_id, group_id) VALUES (?, ?)');
-    for (const [idx, u] of users.entries()) {
-      insertMember.run(Number(crewInfo.lastInsertRowid), u.group_id, idx === 0 ? 1 : 4, 'member');
-      insertChatMember.run(Number(chatInfo.lastInsertRowid), u.group_id);
-    }
+    db.prepare(
+      'INSERT INTO crews (name, description, message_of_day, is_public, language_id, trophy_score, chat_id) VALUES (?, ?, ?, 1, 1, 500, ?)'
+    ).run('Frever Local', 'Local private server community crew', 'Welcome to FreverS local server!', Number(chatInfo.lastInsertRowid));
+  }
+
+  const users = db.prepare('SELECT * FROM users ORDER BY id').all();
+  for (const u of users) {
+    ensureUserStarterData(db, u);
   }
 }
 
 /**
- * Seed the two local accounts. Passwords come from the environment; when they
- * are absent a random password is generated and written to
- * data/generated-credentials.txt (which is git-ignored).
+ * Seed optional configured accounts (FREVERS_USER1 / FREVERS_USER2).
+ * By default zero accounts are seeded — users create unlimited admin accounts
+ * and alts directly from the app or Dashboard.
  */
-export function seedAccounts(db, { user1, user2, password1, password2 } = config.seed) {
+export function seedAccounts(db, { user1 = '', user2 = '', password1 = '', password2 = '' } = config.seed) {
   const existing = db.prepare('SELECT COUNT(*) AS n FROM users').get().n;
-  if (existing > 0) {
+  const requested = [
+    { username: String(user1 || '').trim(), password: password1 },
+    { username: String(user2 || '').trim(), password: password2 }
+  ].filter((entry) => entry.username.length > 0 && !['fffoxie', 'friend'].includes(entry.username.toLowerCase()));
+
+  if (existing > 0 || requested.length === 0) {
     seedLocalContent(db);
     return { created: [], credentialsPath: null };
   }
 
   const generated = [];
-  const p1 = password1 || generatedPassword();
-  const p2 = password2 || generatedPassword();
-  if (!password1) generated.push({ username: user1, password: p1 });
-  if (!password2) generated.push({ username: user2, password: p2 });
+  const accounts = requested.map((entry, idx) => {
+    const pass = entry.password || generatedPassword();
+    if (!entry.password) generated.push({ username: entry.username, password: pass });
+    return {
+      username: entry.username,
+      nickname: entry.username,
+      email: `${entry.username}@localhost`,
+      groupId: idx + 1,
+      password: pass,
+      code: `${entry.username}-invite`
+    };
+  });
 
   const insert = db.prepare(`
-    INSERT INTO users (username, nickname, email, group_id, password_salt, password_hash, invitation_code)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO users (
+      username, nickname, email, group_id, password_salt, password_hash,
+      is_admin, is_employee, is_qa, is_moderator, is_artist, is_star_creator, is_premium,
+      invitation_code
+    )
+    VALUES (?, ?, ?, ?, ?, ?, 1, 1, 1, 1, 1, 1, 1, ?)
   `);
-  const accounts = [
-    { username: user1, nickname: user1, email: `${user1}@localhost`, groupId: 1, code: `${user1}-invite` },
-    { username: user2, nickname: user2, email: `${user2}@localhost`, groupId: 2, code: `${user2}-invite` }
-  ];
   db.exec('BEGIN');
   try {
-    for (const [index, account] of accounts.entries()) {
-      const password = index === 0 ? p1 : p2;
-      const { salt, hash } = hashPassword(password);
+    for (const account of accounts) {
+      const { salt, hash } = hashPassword(account.password);
       insert.run(account.username, account.nickname, account.email, account.groupId, salt, hash, account.code);
     }
     db.exec('COMMIT');
@@ -483,6 +651,12 @@ export default {
   openDatabase,
   seedAccounts,
   seedLocalContent,
+  ensureUserStarterData,
+  createLocalAccount,
+  deleteAccountById,
+  getActiveAccountId,
+  setActiveAccountId,
+  nextAvailableGroupId,
   hashPassword,
   verifyPassword,
   findUserByUsername,

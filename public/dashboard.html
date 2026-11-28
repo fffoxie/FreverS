@@ -162,6 +162,12 @@ input[type=url], input[type=text] {
 a { color: var(--primary); font-weight: 600; text-decoration: underline; padding: 6px 0; display: inline-block; min-height: 44px; word-break: break-all; }
 ul { margin: 0; padding-left: 16px; }
 li { margin: 4px 0; }
+.acc-row { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 0; border-bottom:1px solid var(--line); flex-wrap:wrap; }
+.acc-row:last-child { border-bottom:none; }
+.acc-actions { display:flex; gap:6px; flex-wrap:wrap; }
+.acc-actions button { width:auto; margin-top:0; min-height:36px; padding:6px 12px; font-size:0.85rem; }
+.badge { display:inline-block; font-size:0.7rem; font-weight:700; padding:2px 6px; border-radius:4px; margin-left:6px; background:rgba(42,109,244,0.16); color:var(--primary); }
+.badge.ok { background:rgba(10,125,51,0.16); color:var(--ok); }
 </style>
 </head>
 <body>
@@ -191,13 +197,30 @@ li { margin: 4px 0; }
     <div id="checklist" aria-live="polite"></div>
   </section>
 
-  <!-- TAB 2: Accounts & DB -->
+  <!-- TAB 2: Accounts & Alt Switcher -->
   <section id="tab-accounts" class="tab-content">
-    <h2>Database & Seed Accounts</h2>
+    <h2>Create Account / Alt (All Admin)</h2>
+    <div class="card">
+      <div class="muted" style="margin-bottom:8px">
+        Create as many accounts &amp; alts as you want. Every account on your FreverS server automatically has full <strong>Admin</strong> privileges.
+      </div>
+      <label for="new-acc-username" class="muted" style="display:block; margin-bottom:4px">Username (leave blank for auto <code>alt_#</code>):</label>
+      <input id="new-acc-username" type="text" autocomplete="off" placeholder="e.g. mycreator or alt_1">
+
+      <label for="new-acc-pass" class="muted" style="display:block; margin-top:8px; margin-bottom:4px">Passcode (optional, defaults to <code>localpass</code>):</label>
+      <input id="new-acc-pass" type="text" autocomplete="off" placeholder="localpass">
+
+      <div style="display:flex; gap:8px; margin-top:8px; flex-wrap:wrap">
+        <button class="primary" type="button" onclick="createAccount(false)" style="flex:1">Create Account</button>
+        <button type="button" onclick="createAccount(true)" style="flex:1">+ Quick Alt</button>
+      </div>
+      <div id="acc-msg" class="muted" style="margin-top:8px" aria-live="polite"></div>
+    </div>
+
+    <h2>Accounts &amp; Quick Switcher</h2>
     <div class="card">
       <div id="db-summary" class="muted" style="margin-bottom:6px">loading…</div>
-      <ul id="accounts"></ul>
-      <div class="muted" style="margin-top:8px">Passwords are saved in <code>data/credentials.txt</code> on the phone.</div>
+      <div id="accounts"></div>
     </div>
 
     <h2>API Coverage</h2>
@@ -327,8 +350,21 @@ function render(s) {
   $('server').innerHTML = '<div class="row"><span>Listening on ' + esc(s.server.host) + ':' + s.server.port + '</span><span class="status ok">RUNNING</span></div>' +
     '<div class="muted">Started at ' + esc(s.server.startedAt) + '</div>';
 
-  $('db-summary').textContent = 'Database active. Accounts count: ' + s.accounts.length;
-  $('accounts').innerHTML = s.accounts.map((a) => '<li>' + esc(a.username) + ' (ID ' + a.id + ')</li>').join('') || '<li>(no accounts seeded)</li>';
+  $('db-summary').textContent = 'Database active. Total Admin accounts: ' + s.accounts.length;
+  $('accounts').innerHTML = s.accounts.length
+    ? s.accounts.map((a) => {
+        const activeBadge = a.isActive ? '<span class="badge ok">ACTIVE</span>' : '';
+        const adminBadge = '<span class="badge">ADMIN</span>';
+        const switchBtn = a.isActive
+          ? '<button type="button" disabled style="opacity:0.6">Active</button>'
+          : '<button type="button" class="primary" onclick="switchAccount(' + a.id + ')">Switch</button>';
+        const delBtn = '<button type="button" onclick="deleteAccount(' + a.id + ',\'' + esc(a.username) + '\')">Delete</button>';
+        return '<div class="acc-row">' +
+          '<div><strong>' + esc(a.username) + '</strong>' + adminBadge + activeBadge +
+          '<div class="muted">ID ' + a.id + ' · Group ' + a.groupId + '</div></div>' +
+          '<div class="acc-actions">' + switchBtn + delBtn + '</div></div>';
+      }).join('')
+    : '<div class="muted">(no accounts yet — create your first Admin account above or sign up inside the app)</div>';
 
   const c = s.coverage;
   $('coverage').innerHTML = c.available
@@ -439,6 +475,78 @@ async function triggerUpdate() {
     }
   } catch (e) {
     $('update-msg').textContent = 'Update error: ' + e.message;
+  }
+}
+
+async function createAccount(quickAlt) {
+  const username = quickAlt ? '' : $('new-acc-username').value.trim();
+  const passcode = quickAlt ? '' : $('new-acc-pass').value.trim();
+  $('acc-msg').textContent = 'Creating Admin account...';
+  try {
+    const r = await fetch('/dashboard/api/accounts', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username, passcode })
+    });
+    const data = await r.json().catch(() => ({}));
+    if (r.ok && data.account) {
+      $('new-acc-username').value = '';
+      $('new-acc-pass').value = '';
+      try {
+        localStorage.setItem('frevers_active_account', JSON.stringify(data.account));
+        if (data.tokens && data.tokens.access_token) {
+          localStorage.setItem('frevers_active_token', data.tokens.access_token);
+        }
+      } catch {}
+      $('acc-msg').innerHTML = '<span class="status ok">Created &amp; switched to <strong>' + esc(data.account.username) + '</strong> (Admin, Group ' + data.account.groupId + ')</span>';
+      refresh();
+    } else {
+      $('acc-msg').innerHTML = '<span class="status bad">' + esc(data.error || ('HTTP ' + r.status)) + '</span>';
+    }
+  } catch (e) {
+    $('acc-msg').textContent = 'Error: ' + e.message;
+  }
+}
+
+async function switchAccount(id) {
+  $('acc-msg').textContent = 'Switching account...';
+  try {
+    const r = await fetch('/dashboard/api/accounts/switch', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id })
+    });
+    const data = await r.json().catch(() => ({}));
+    if (r.ok && data.account) {
+      try {
+        localStorage.setItem('frevers_active_account', JSON.stringify(data.account));
+        if (data.tokens && data.tokens.access_token) {
+          localStorage.setItem('frevers_active_token', data.tokens.access_token);
+        }
+      } catch {}
+      $('acc-msg').innerHTML = '<span class="status ok">Switched active account to <strong>' + esc(data.account.username) + '</strong> (Admin)</span>';
+      refresh();
+    } else {
+      $('acc-msg').innerHTML = '<span class="status bad">' + esc(data.error || ('HTTP ' + r.status)) + '</span>';
+    }
+  } catch (e) {
+    $('acc-msg').textContent = 'Error: ' + e.message;
+  }
+}
+
+async function deleteAccount(id, name) {
+  $('acc-msg').textContent = 'Deleting ' + name + '...';
+  try {
+    const r = await fetch('/dashboard/api/accounts/' + id, { method: 'DELETE' });
+    if (r.ok) {
+      $('acc-msg').textContent = 'Deleted account ' + name + '.';
+      refresh();
+    } else {
+      const data = await r.json().catch(() => ({}));
+      $('acc-msg').innerHTML = '<span class="status bad">' + esc(data.error || ('HTTP ' + r.status)) + '</span>';
+    }
+  } catch (e) {
+    $('acc-msg').textContent = 'Error: ' + e.message;
   }
 }
 

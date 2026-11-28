@@ -1,43 +1,16 @@
 #!/usr/bin/env node
 /**
  * Smoke test against a running local server:
- *   1. log in as user 1 (fffoxie)
- *   2. read the current profile
- *   3. fetch avatar/group data for the account
+ *   1. verify /health
+ *   2. register or log in as a local Admin user (and verify fffoxie/friend do not exist)
+ *   3. read the current profile (/me) and verify Admin permissions
+ *   4. fetch avatar/group data for the account
  *
  * Usage:
- *   FREVERS_URL=http://127.0.0.1:8080 npm run smoke
- * Credentials come from FREVERS_USER1 / FREVERS_USER1_PASSWORD, or from
- * data/generated-credentials.txt created on first start.
+ *   FREVERS_URL=http://127.0.0.1:3000 npm run smoke
  */
-import fs from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const defaultPort = process.env.FREVERS_PORT || process.env.PORT || '8080';
+const defaultPort = process.env.FREVERS_PORT || process.env.PORT || '3000';
 const baseUrl = (process.env.FREVERS_URL || process.env.FREVERS_PUBLIC_BASE_URL || `http://127.0.0.1:${defaultPort}`).replace(/\/+$/, '');
-
-function credentialsFromFile(username) {
-  const file = path.join(root, 'data', 'generated-credentials.txt');
-  if (!fs.existsSync(file)) return null;
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-    const match = /^([^:#]+):\s*(.+)$/.exec(line.trim());
-    if (match && match[1] === username) return match[2].trim();
-  }
-  return null;
-}
-
-const username = process.env.FREVERS_USER1 || 'fffoxie';
-const password = process.env.FREVERS_USER1_PASSWORD || credentialsFromFile(username);
-
-if (!password) {
-  console.error(
-    'No password available. Set FREVERS_USER1_PASSWORD, or start the server once so ' +
-      'data/generated-credentials.txt is created.'
-  );
-  process.exit(1);
-}
 
 function fail(message, detail) {
   console.error(`SMOKE FAIL: ${message}`);
@@ -59,6 +32,35 @@ if (!health || !health.ok) fail(`health check failed (${health && health.status}
 const healthBody = await json(health);
 if (healthBody.service !== 'frevers') fail(`port ${baseUrl} is answering but is not FreverS`, healthBody);
 console.log(`health: ${health.status} (${healthBody.service})`);
+
+// Verify legacy accounts do not exist
+const listRes = await fetch(`${baseUrl}/Account/List`);
+if (listRes.ok) {
+  const listed = await json(listRes);
+  const legacy = (listed.accounts || []).filter((a) => ['fffoxie', 'friend'].includes(a.username.toLowerCase()));
+  if (legacy.length > 0) {
+    fail('legacy accounts fffoxie/friend must not exist', legacy);
+  }
+}
+
+let username = process.env.FREVERS_USER1 || '';
+let password = process.env.FREVERS_USER1_PASSWORD || '';
+let createdTempUser = false;
+
+if (!username || !password) {
+  username = `smoke_${Date.now()}`;
+  password = 'SmokePassword123';
+  const regRes = await fetch(`${baseUrl}/Account/Register`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ userName: username, password })
+  });
+  const regBody = await json(regRes);
+  if (!regRes.ok || !regBody.access_token) {
+    fail(`temporary smoke registration failed (${regRes.status})`, regBody);
+  }
+  createdTempUser = true;
+}
 
 const loginResponse = await fetch(`${baseUrl}/connect/token`, {
   method: 'POST',
@@ -83,7 +85,8 @@ const auth = { authorization: `Bearer ${tokenBody.access_token}` };
 const meResponse = await fetch(`${baseUrl}/me`, { headers: auth });
 const me = await json(meResponse);
 if (!meResponse.ok) fail(`GET /me failed (${meResponse.status})`, me);
-console.log(`profile: Id=${me.Id} GroupId=${me.GroupId} Nickname=${me.Nickname}`);
+if (!me.IsAdmin || !me.IsEmployee) fail('expected every account to have Admin privileges', me);
+console.log(`profile: Id=${me.Id} GroupId=${me.GroupId} Nickname=${me.Nickname} IsAdmin=${me.IsAdmin}`);
 
 const avatarUrl = `${baseUrl}/group/${me.GroupId}`;
 const avatarResponse = await fetch(avatarUrl, { headers: auth });
@@ -96,5 +99,9 @@ console.log(
   `avatar data: group=${avatar.MainGroupId} nickname=${avatar.NickName} ` +
     `followers=${avatar.KPI && avatar.KPI.FollowersCount}`
 );
+
+if (createdTempUser) {
+  await fetch(`${baseUrl}/dashboard/api/accounts/${me.Id}`, { method: 'DELETE' }).catch(() => {});
+}
 
 console.log('SMOKE OK');

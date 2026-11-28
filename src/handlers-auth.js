@@ -3,10 +3,15 @@ import {
   findUserByUsername,
   findUserByEmail,
   findUserById,
+  findUserByGroupId,
   verifyPassword,
   hashPassword,
   createRefreshToken,
-  consumeRefreshToken
+  consumeRefreshToken,
+  createLocalAccount,
+  ensureUserStarterData,
+  getActiveAccountId,
+  setActiveAccountId
 } from './db.js';
 import { HttpError } from './http.js';
 import { tokenResponse } from './models.js';
@@ -38,18 +43,10 @@ export function formValue(body, ...names) {
 }
 
 function createLocalCharacterForUser(db, user) {
-  if (user.main_character_id) return user;
-  const info = db
-    .prepare(
-      `INSERT INTO characters (group_id, name, gender_id, race_id, character_style_id, universe_id, access, uma_recipe, wardrobe_ids, files)
-       VALUES (?, ?, ?, 1, 1, 1, 0, ?, ?, '[]')`
-    )
-    .run(user.group_id, user.nickname || user.username, user.gender_id || 1, '{"raceId":1,"dna":[]}', '[1001,1002,1003]');
-  db.prepare('UPDATE users SET main_character_id = ? WHERE id = ?').run(Number(info.lastInsertRowid), user.id);
-  return findUserById(db, user.id);
+  return ensureUserStarterData(db, user);
 }
 
-function issueSessionTokens(db, user) {
+export function issueSessionTokens(db, user) {
   const issued = createRefreshToken(db, user.id, config.refreshTokenTtlSeconds);
   return tokenResponse(issueAccessToken(user), issued.token);
 }
@@ -63,6 +60,7 @@ export async function login(ctx) {
     if (!refreshToken) throw new HttpError(400, 'refresh_token is required', 'invalid_request');
     const user = consumeRefreshToken(ctx.db, refreshToken);
     if (!user) throw new HttpError(400, 'Invalid refresh token', 'invalid_grant');
+    setActiveAccountId(ctx.db, user.id);
     return { body: issueSessionTokens(ctx.db, user) };
   }
 
@@ -73,19 +71,13 @@ export async function login(ctx) {
     }
     let user = findUserByEmail(ctx.db, identifier) || findUserByUsername(ctx.db, identifier.split('@')[0]);
     if (!user) {
-      // On a local server, allow passwordless verification-code login to auto-create/log in local user
       const cleanName = identifier.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 24) || `user_${Date.now()}`;
-      const nextGroupRow = ctx.db.prepare('SELECT COALESCE(MAX(group_id), 0) + 1 AS next FROM users').get();
-      const nextGroup = Math.max(10, nextGroupRow ? nextGroupRow.next : 10);
-      const { salt, hash } = hashPassword('localpass');
-      ctx.db
-        .prepare(
-          `INSERT INTO users (username, nickname, email, group_id, password_salt, password_hash, invitation_code)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`
-        )
-        .run(cleanName, cleanName, identifier.includes('@') ? identifier : `${cleanName}@localhost`, nextGroup, salt, hash, `${cleanName}-invite`);
-      user = createLocalCharacterForUser(ctx.db, findUserByUsername(ctx.db, cleanName));
+      user = createLocalAccount(ctx.db, {
+        username: cleanName,
+        email: identifier.includes('@') ? identifier : `${cleanName}@localhost`
+      });
     }
+    setActiveAccountId(ctx.db, user.id);
     return { body: issueSessionTokens(ctx.db, user) };
   }
 
@@ -109,6 +101,7 @@ export async function login(ctx) {
 
   const basic = basicCredentials(ctx.req);
   if (basic) ctx.logNote = `client=${basic.clientId}`;
+  setActiveAccountId(ctx.db, user.id);
 
   return { body: issueSessionTokens(ctx.db, user) };
 }
@@ -116,6 +109,7 @@ export async function login(ctx) {
 export async function registerAccount(ctx) {
   const body = ctx.body || {};
   const username = formValue(body, 'userName', 'UserName', 'username', 'nickname', 'NickName') || `user_${Date.now()}`;
+  const nickname = formValue(body, 'nickname', 'NickName') || username;
   const password = formValue(body, 'password', 'Password') || 'localpass';
   const email = formValue(body, 'email', 'Email') || `${username}@localhost`;
   const birthDate = formValue(body, 'birthDate', 'BirthDate') || null;
@@ -129,32 +123,19 @@ export async function registerAccount(ctx) {
     throw new HttpError(400, 'Username is already taken', 'username_taken');
   }
 
-  const nextGroupRow = ctx.db.prepare('SELECT COALESCE(MAX(group_id), 0) + 1 AS next FROM users').get();
-  const nextGroup = Math.max(3, nextGroupRow ? nextGroupRow.next : 3);
-  const { salt, hash } = hashPassword(password);
-
-  ctx.db
-    .prepare(
-      `INSERT INTO users (username, nickname, email, group_id, password_salt, password_hash, birth_date, gender_id, country, language, data_collection_enabled, analytics_enabled, invitation_code)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .run(
-      username,
-      username,
-      email,
-      nextGroup,
-      salt,
-      hash,
-      birthDate,
-      Number.isFinite(genderId) ? genderId : 1,
-      country,
-      language,
-      allowDataCollection,
-      analyticsEnabled,
-      `${username}-invite`
-    );
-
-  const user = createLocalCharacterForUser(ctx.db, findUserByUsername(ctx.db, username));
+  const user = createLocalAccount(ctx.db, {
+    username,
+    nickname,
+    password,
+    email,
+    birthDate,
+    genderId,
+    country,
+    language,
+    allowDataCollection,
+    analyticsEnabled
+  });
+  setActiveAccountId(ctx.db, user.id);
   return { body: issueSessionTokens(ctx.db, user) };
 }
 
@@ -259,14 +240,9 @@ export async function loginWithExternal(ctx) {
   const username = formValue(body, 'userName', 'UserName', 'email', 'Email') || 'external_user';
   let user = findUserByUsername(ctx.db, username) || findUserByEmail(ctx.db, username);
   if (!user) {
-    const nextGroupRow = ctx.db.prepare('SELECT COALESCE(MAX(group_id), 0) + 1 AS next FROM users').get();
-    const nextGroup = Math.max(10, nextGroupRow ? nextGroupRow.next : 10);
-    const { salt, hash } = hashPassword('external');
-    ctx.db
-      .prepare('INSERT INTO users (username, nickname, email, group_id, password_salt, password_hash) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(username, username, `${username}@localhost`, nextGroup, salt, hash);
-    user = createLocalCharacterForUser(ctx.db, findUserByUsername(ctx.db, username));
+    user = createLocalAccount(ctx.db, { username, password: 'external' });
   }
+  setActiveAccountId(ctx.db, user.id);
   return { body: issueSessionTokens(ctx.db, user) };
 }
 
@@ -337,24 +313,85 @@ export async function verifyAuthCode() {
 }
 
 /**
- * AuthService.RegisterTemporaryAccount. Creates (once) a local `guest` account
- * and returns the same TokenResponse shape as a normal login.
+ * AuthService.RegisterTemporaryAccount. Creates a local admin account
+ * (defaults to `guest`, or creates unique alt accounts when `createNew` or
+ * `userName` is passed) and returns a TokenResponse.
  */
 export async function registerTemporaryAccount(ctx) {
-  let user = findUserByUsername(ctx.db, 'guest');
-  if (!user) {
-    const nextGroupRow = ctx.db.prepare('SELECT COALESCE(MAX(group_id), 0) + 1 AS next FROM users').get();
-    const nextGroup = Math.max(10, nextGroupRow ? nextGroupRow.next : 10);
-    const { salt, hash } = hashPassword('guestpass');
-    ctx.db
-      .prepare(
-        `INSERT INTO users (username, nickname, email, group_id, password_salt, password_hash, invitation_code)
-         VALUES ('guest', 'guest', 'guest@localhost', ?, ?, ?, 'guest-invite')`
-      )
-      .run(nextGroup, salt, hash);
-    user = createLocalCharacterForUser(ctx.db, findUserByUsername(ctx.db, 'guest'));
+  const body = ctx.body || {};
+  const requestedName = formValue(body, 'userName', 'UserName', 'username');
+  const createNew = Boolean(body.createNew || body.createAlt);
+
+  let user = null;
+  if (requestedName) {
+    user = findUserByUsername(ctx.db, requestedName);
+    if (!user) {
+      user = createLocalAccount(ctx.db, { username: requestedName, password: 'localpass' });
+    }
+  } else if (createNew) {
+    let idx = 1;
+    while (findUserByUsername(ctx.db, `alt_${idx}`)) idx += 1;
+    user = createLocalAccount(ctx.db, { username: `alt_${idx}`, password: 'localpass' });
+  } else {
+    user = findUserByUsername(ctx.db, 'guest');
+    if (!user) {
+      user = createLocalAccount(ctx.db, { username: 'guest', password: 'guestpass' });
+    }
   }
+  setActiveAccountId(ctx.db, user.id);
   return { body: issueSessionTokens(ctx.db, user) };
+}
+
+export async function switchAccount(ctx) {
+  const body = ctx.body || {};
+  const targetId = formValue(body, 'userId', 'id');
+  const targetGroupId = formValue(body, 'groupId');
+  const targetUsername = formValue(body, 'username', 'userName', 'UserName', 'email');
+
+  let user = null;
+  if (targetId !== undefined) {
+    user = findUserById(ctx.db, Number(targetId));
+  } else if (targetGroupId !== undefined) {
+    user = findUserByGroupId(ctx.db, Number(targetGroupId));
+  } else if (targetUsername) {
+    user = findUserByUsername(ctx.db, targetUsername) || findUserByEmail(ctx.db, targetUsername);
+  }
+  if (!user) {
+    throw new HttpError(404, 'Target account not found', 'account_not_found');
+  }
+  user = createLocalCharacterForUser(ctx.db, user);
+  setActiveAccountId(ctx.db, user.id);
+  return {
+    body: {
+      ...issueSessionTokens(ctx.db, user),
+      activeAccount: {
+        id: Number(user.id),
+        groupId: Number(user.group_id),
+        username: user.username,
+        nickname: user.nickname,
+        isAdmin: true
+      }
+    }
+  };
+}
+
+export async function listAccounts(ctx) {
+  const activeId = getActiveAccountId(ctx.db);
+  const rows = ctx.db.prepare('SELECT id, username, nickname, group_id, created_at FROM users ORDER BY id').all();
+  return {
+    body: {
+      activeAccountId: activeId,
+      accounts: rows.map((row) => ({
+        id: Number(row.id),
+        username: row.username,
+        nickname: row.nickname,
+        groupId: Number(row.group_id),
+        isAdmin: true,
+        isActive: Number(row.id) === activeId,
+        createdAt: row.created_at
+      }))
+    }
+  };
 }
 
 /**

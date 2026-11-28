@@ -16,6 +16,8 @@ import {
   requestVerification,
   verifyAuthCode,
   registerTemporaryAccount,
+  switchAccount,
+  listAccounts,
   parentalConsent,
   assignParentEmail,
   verifyParentEmailCode,
@@ -333,7 +335,21 @@ export const endpoints = [
     method: 'POST',
     paths: ['/Account/RegisterTemporaryAccount', '/auth/Account/RegisterTemporaryAccount', '/api/Account/RegisterTemporaryAccount'],
     handler: registerTemporaryAccount,
-    description: 'Register temporary guest account (AuthService.RegisterTemporaryAccount)'
+    description: 'Register temporary/alt account (AuthService.RegisterTemporaryAccount)'
+  },
+  {
+    id: 'switch-account',
+    method: 'POST',
+    paths: ['/Account/Switch', '/auth/Account/Switch', '/api/Account/Switch', '/api/account/switch'],
+    handler: switchAccount,
+    description: 'Switch active local account/alt and issue fresh tokens'
+  },
+  {
+    id: 'list-accounts',
+    method: 'GET',
+    paths: ['/Account/List', '/auth/Account/List', '/api/Account/List', '/api/account/list'],
+    handler: listAccounts,
+    description: 'List local admin accounts and active account'
   },
   {
     id: 'update-temporary-account',

@@ -282,7 +282,11 @@ export function myProfile(user, db = null) {
     MainCharacterIds: mainCharIds,
     TaxationCountryId: null,
     IsBlocked: false,
-    IsEmployee: Boolean(user.is_employee),
+    IsAdmin: Boolean(user.is_admin ?? 1),
+    IsEmployee: Boolean(user.is_employee ?? 1),
+    IsModerator: Boolean(user.is_moderator ?? 1),
+    IsQA: Boolean(user.is_qa ?? 1),
+    IsArtist: Boolean(user.is_artist ?? 1),
     IsFeatured: false,
     DataCollectionEnabled: user.data_collection_enabled !== undefined && user.data_collection_enabled !== null ? Boolean(user.data_collection_enabled) : null,
     BirthDate: user.birth_date || null,
@@ -297,7 +301,7 @@ export function myProfile(user, db = null) {
     },
     CharacterAccess: 0,
     RegistrationDate: user.created_at ? `${user.created_at.replace(' ', 'T')}Z` : '1970-01-01T00:00:00Z',
-    IsStarCreator: Boolean(user.is_star_creator),
+    IsStarCreator: Boolean(user.is_star_creator ?? 1),
     IsStarCreatorCandidate: false,
     FeatureSettings: {
       AllowCreatingNewLevel: true,
@@ -326,8 +330,8 @@ export function myProfile(user, db = null) {
       IsAdded: Boolean(Number(user.soft_currency || 0) > 0 || Number(user.hard_currency || 0) > 0)
     },
     UsernameUpdateAvailableOn: null,
-    HasDefaultUsername: true,
-    HasUpdatedCredentials: false,
+    HasDefaultUsername: false,
+    HasUpdatedCredentials: true,
     HasPremiumPass: Boolean(user.is_premium ?? 1)
   };
 }

@@ -26,13 +26,62 @@ test('GET /dashboard/api/state reports checklist, accounts, coverage, logs', asy
     const r = await fetch(`${s.baseUrl}/dashboard/api/state`);
     assert.equal(r.status, 200);
     const state = await r.json();
-    assert.deepEqual(state.accounts.map((a) => a.username), ['fffoxie', 'friend']);
+    assert.deepEqual(state.accounts.map((a) => a.username), ['creator1', 'creator2']);
+    assert.ok(state.accounts.every((a) => a.isAdmin === true));
     assert.ok(!JSON.stringify(state).includes('password'));
     assert.equal(state.checklist.length, 4);
     assert.equal(state.server.running, true);
     assert.ok(state.coverage.confirmed > 0);
     assert.ok(state.coverage.percent > 0 && state.coverage.percent <= 100);
     assert.ok(Array.isArray(state.logs));
+  } finally { await s.close(); }
+});
+
+test('dashboard accounts API creates unlimited Admin alts, switches active account, and deletes accounts', async () => {
+  const s = await startTestServer({ seed: { user1: '', user2: '' } });
+  try {
+    const initialState = await (await fetch(`${s.baseUrl}/dashboard/api/state`)).json();
+    assert.deepEqual(initialState.accounts, []);
+    assert.equal(initialState.checklist.find((c) => c.id === 'database').ok, true);
+
+    // Create named account + two quick alts
+    const create1 = await fetch(`${s.baseUrl}/dashboard/api/accounts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'main_owner' })
+    });
+    assert.equal(create1.status, 201);
+    const c1 = await create1.json();
+    assert.equal(c1.account.username, 'main_owner');
+    assert.equal(c1.account.isAdmin, true);
+
+    const alt1 = await (await fetch(`${s.baseUrl}/dashboard/api/accounts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({})
+    })).json();
+    assert.equal(alt1.account.username, 'alt_1');
+    assert.equal(alt1.account.isAdmin, true);
+
+    // Switch back to main_owner
+    const sw = await (await fetch(`${s.baseUrl}/dashboard/api/accounts/switch`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ id: c1.account.id })
+    })).json();
+    assert.equal(sw.activeAccountId, c1.account.id);
+    assert.ok(sw.tokens.access_token);
+
+    const stateAfter = await (await fetch(`${s.baseUrl}/dashboard/api/state`)).json();
+    assert.equal(stateAfter.accounts.length, 2);
+    assert.equal(stateAfter.activeAccountId, c1.account.id);
+    assert.ok(!JSON.stringify(stateAfter).includes('password'));
+
+    // Delete alt_1
+    const del = await fetch(`${s.baseUrl}/dashboard/api/accounts/${alt1.account.id}`, { method: 'DELETE' });
+    assert.equal(del.status, 200);
+    const stateFinal = await (await fetch(`${s.baseUrl}/dashboard/api/state`)).json();
+    assert.equal(stateFinal.accounts.length, 1);
   } finally { await s.close(); }
 });
 

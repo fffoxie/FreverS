@@ -5,6 +5,15 @@ import { spawn } from 'node:child_process';
 import { config } from './config.js';
 import { logFilePath } from './http.js';
 import { renderPage } from './dashboard-page.js';
+import {
+  createLocalAccount,
+  deleteAccountById,
+  findUserById,
+  findUserByUsername,
+  getActiveAccountId,
+  setActiveAccountId
+} from './db.js';
+import { issueSessionTokens } from './handlers-auth.js';
 
 const root = config.rootDir;
 const statusFile = path.join(root, 'data', 'papk-status.json');
@@ -75,7 +84,19 @@ export function buildState(db) {
   const nodeEngineReq = '22.13.0';
   const [major, minor] = process.versions.node.split('.').map(Number);
   const nodeOk = major > 22 || (major === 22 && minor >= 13);
-  const accounts = db.prepare('SELECT id, username FROM users ORDER BY id').all().map((u) => ({ id: u.id, username: u.username }));
+  const activeAccountId = getActiveAccountId(db);
+  const accounts = db
+    .prepare('SELECT id, username, nickname, group_id, created_at FROM users ORDER BY id')
+    .all()
+    .map((u) => ({
+      id: Number(u.id),
+      username: u.username,
+      nickname: u.nickname,
+      groupId: Number(u.group_id),
+      isAdmin: true,
+      isActive: Number(u.id) === activeAccountId,
+      createdAt: u.created_at
+    }));
   const tests = readJson(testStatusFile, null);
   const papk = readJson(statusFile, { state: 'never-run', steps: [] });
   const ips = lanAddresses();
@@ -92,11 +113,18 @@ export function buildState(db) {
     capturedCount,
     checklist: [
       { id: 'dependencies', label: `Dependencies (Node ${nodeEngineReq}+)`, ok: nodeOk, detail: `node ${process.versions.node}`, command: 'bash scripts/setup-termux.sh' },
-      { id: 'database', label: 'Database and accounts', ok: accounts.length >= 2, detail: `${accounts.length} accounts`, command: 'npm run seed' },
+      {
+        id: 'database',
+        label: 'Database & Admin Accounts',
+        ok: true,
+        detail: accounts.length > 0 ? `${accounts.length} admin account(s) ready` : '0 accounts yet — create anytime in Accounts tab or app',
+        command: 'POST /dashboard/api/accounts'
+      },
       { id: 'server', label: 'Server running', ok: true, detail: `port ${config.port}`, command: 'bash scripts/start.sh' },
       { id: 'tests', label: 'Tests passing', ok: tests ? tests.ok : null, detail: tests ? `${tests.ok ? 'passed' : 'FAILED'} at ${tests.at}` : 'not run yet', command: 'npm run test:record' }
     ],
     logs: tailLines(logFilePath(), 50),
+    activeAccountId,
     accounts,
     coverage: readCoverage(),
     papk: { ...papk, defaultUrl: `http://${ips[0] || '127.0.0.1'}:${config.port}/`, download: download ? `/dashboard/download/${papk.output}` : null },
@@ -111,6 +139,11 @@ function send(res, status, type, body, headers = {}) {
   return buf.length;
 }
 
+function isLocalNetwork(req) {
+  const remote = (req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+  return /^(127\.|::1$|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(remote);
+}
+
 /** Returns { status, bytes } when the request belongs to the dashboard, otherwise null. */
 export async function handleDashboard({ req, res, method, path: p, db, body = {} }) {
   if (p === '/' || p === '/dashboard' || p === '/dashboard/') {
@@ -120,10 +153,99 @@ export async function handleDashboard({ req, res, method, path: p, db, body = {}
   if (p === '/dashboard/api/state' && method === 'GET') {
     return { status: 200, bytes: send(res, 200, 'application/json', JSON.stringify(buildState(db))) };
   }
+  if (p === '/dashboard/api/accounts' && method === 'POST') {
+    if (!isLocalNetwork(req)) {
+      return { status: 403, bytes: send(res, 403, 'application/json', JSON.stringify({ error: 'local network only' })) };
+    }
+    let username = body && typeof body === 'object' && body.username ? String(body.username).trim() : '';
+    if (!username) {
+      let idx = 1;
+      while (findUserByUsername(db, `alt_${idx}`)) idx += 1;
+      username = `alt_${idx}`;
+    }
+    if (['fffoxie', 'friend'].includes(username.toLowerCase())) {
+      return { status: 400, bytes: send(res, 400, 'application/json', JSON.stringify({ error: 'reserved legacy username' })) };
+    }
+    if (findUserByUsername(db, username)) {
+      return { status: 409, bytes: send(res, 409, 'application/json', JSON.stringify({ error: 'username already exists' })) };
+    }
+    const secret =
+      (body && typeof body === 'object' && (body.passcode || body.password) ? String(body.passcode || body.password) : '') ||
+      'localpass';
+    const nickname = body && typeof body === 'object' && body.nickname ? String(body.nickname).trim() : username;
+    const created = createLocalAccount(db, { username, nickname, password: secret });
+    setActiveAccountId(db, created.id);
+    const tokens = issueSessionTokens(db, created);
+    return {
+      status: 201,
+      bytes: send(
+        res,
+        201,
+        'application/json',
+        JSON.stringify({
+          account: {
+            id: Number(created.id),
+            username: created.username,
+            nickname: created.nickname,
+            groupId: Number(created.group_id),
+            isAdmin: true,
+            isActive: true
+          },
+          tokens
+        })
+      )
+    };
+  }
+  if (p === '/dashboard/api/accounts/switch' && method === 'POST') {
+    if (!isLocalNetwork(req)) {
+      return { status: 403, bytes: send(res, 403, 'application/json', JSON.stringify({ error: 'local network only' })) };
+    }
+    const id = body && typeof body === 'object' && body.id !== undefined ? Number(body.id) : null;
+    const username = body && typeof body === 'object' && body.username ? String(body.username).trim() : '';
+    const user = id ? findUserById(db, id) : username ? findUserByUsername(db, username) : null;
+    if (!user) {
+      return { status: 404, bytes: send(res, 404, 'application/json', JSON.stringify({ error: 'account not found' })) };
+    }
+    setActiveAccountId(db, user.id);
+    const tokens = issueSessionTokens(db, user);
+    return {
+      status: 200,
+      bytes: send(
+        res,
+        200,
+        'application/json',
+        JSON.stringify({
+          activeAccountId: Number(user.id),
+          account: {
+            id: Number(user.id),
+            username: user.username,
+            nickname: user.nickname,
+            groupId: Number(user.group_id),
+            isAdmin: true,
+            isActive: true
+          },
+          tokens
+        })
+      )
+    };
+  }
+  const delAcc = /^\/dashboard\/api\/accounts\/(\d+)$/.exec(p);
+  if (delAcc && method === 'DELETE') {
+    if (!isLocalNetwork(req)) {
+      return { status: 403, bytes: send(res, 403, 'application/json', JSON.stringify({ error: 'local network only' })) };
+    }
+    const ok = deleteAccountById(db, Number(delAcc[1]));
+    if (!ok) {
+      return { status: 404, bytes: send(res, 404, 'application/json', JSON.stringify({ error: 'account not found' })) };
+    }
+    return {
+      status: 200,
+      bytes: send(res, 200, 'application/json', JSON.stringify({ deleted: true, activeAccountId: getActiveAccountId(db) }))
+    };
+  }
   if (p === '/dashboard/api/papk' && method === 'POST') {
     // Building an APK is a local action: only loopback / LAN clients may trigger it.
-    const remote = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
-    if (!/^(127\.|::1$|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(remote)) {
+    if (!isLocalNetwork(req)) {
       return { status: 403, bytes: send(res, 403, 'application/json', JSON.stringify({ error: 'local network only' })) };
     }
     const current = readJson(statusFile, { state: 'never-run' });
@@ -139,16 +261,14 @@ export async function handleDashboard({ req, res, method, path: p, db, body = {}
     return { status: 202, bytes: send(res, 202, 'application/json', JSON.stringify({ started: true })) };
   }
   if (p === '/dashboard/api/update' && method === 'POST') {
-    const remote = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
-    if (!/^(127\.|::1$|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(remote)) {
+    if (!isLocalNetwork(req)) {
       return { status: 403, bytes: send(res, 403, 'application/json', JSON.stringify({ error: 'local network only' })) };
     }
-    const updateRes = spawn('git', ['pull', 'origin', 'main'], { cwd: root, encoding: 'utf8' });
+    spawn('git', ['pull', 'origin', 'main'], { cwd: root, encoding: 'utf8' });
     return { status: 200, bytes: send(res, 200, 'application/json', JSON.stringify({ status: 'git pull initiated' })) };
   }
   if (p === '/dashboard/api/import-cache' && method === 'POST') {
-    const remote = (req.socket.remoteAddress || '').replace(/^::ffff:/, '');
-    if (!/^(127\.|::1$|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(remote)) {
+    if (!isLocalNetwork(req)) {
       return { status: 403, bytes: send(res, 403, 'application/json', JSON.stringify({ error: 'local network only' })) };
     }
     const targetFolder = body && typeof body === 'object' ? String(body.folder || '') : '';

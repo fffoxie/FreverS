@@ -16,7 +16,7 @@ let token;
 
 before(async () => {
   ctx = await startTestServer();
-  const result = await login(ctx.baseUrl, 'fffoxie', PASSWORD1);
+  const result = await login(ctx.baseUrl, 'creator1', PASSWORD1);
   assert.equal(result.response.status, 200);
   token = result.json.access_token;
 });
@@ -44,8 +44,8 @@ describe('startup and auth', () => {
     assert.ok(body.FreverMinBuild <= 409 && 409 <= body.FreverMaxBuild);
   });
 
-  test('POST /connect/token returns the TokenResponse shape', async () => {
-    const { response, json } = await login(ctx.baseUrl, 'fffoxie', PASSWORD1);
+  test('POST /connect/token returns the TokenResponse shape with Admin claims', async () => {
+    const { response, json } = await login(ctx.baseUrl, 'creator1', PASSWORD1);
     assert.equal(response.status, 200);
     for (const key of [
       'access_token',
@@ -64,14 +64,17 @@ describe('startup and auth', () => {
     }
     const claims = JSON.parse(Buffer.from(json.access_token.split('.')[1], 'base64url').toString());
     assert.equal(claims.sub, '1');
-    assert.equal(claims.email, 'fffoxie@localhost');
+    assert.equal(claims.email, 'creator1@localhost');
+    assert.equal(claims.Admin, true);
+    assert.equal(claims.Employee, true);
+    assert.equal(claims.Moderator, true);
   });
 
   test('POST /connect/token rejects a bad password with an OAuth error', async () => {
     const response = await fetch(`${ctx.baseUrl}/connect/token`, {
       method: 'POST',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ grant_type: 'password', username: 'fffoxie', password: 'wrong' })
+      body: new URLSearchParams({ grant_type: 'password', username: 'creator1', password: 'wrong' })
     });
     assert.equal(response.status, 400);
     const body = await response.json();
@@ -79,7 +82,7 @@ describe('startup and auth', () => {
   });
 
   test('POST /connect/token supports grant_type=refresh_token', async () => {
-    const first = await login(ctx.baseUrl, 'fffoxie', PASSWORD1);
+    const first = await login(ctx.baseUrl, 'creator1', PASSWORD1);
     const response = await fetch(`${ctx.baseUrl}/connect/token`, {
       method: 'POST',
       headers: {
@@ -125,7 +128,7 @@ describe('account endpoints', () => {
         'content-type': 'application/json',
         authorization: `Bearer ${token}`
       },
-      body: JSON.stringify({ email: 'fffoxie@localhost' })
+      body: JSON.stringify({ email: 'creator1@localhost' })
     });
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), {});
@@ -145,7 +148,7 @@ describe('account endpoints', () => {
   });
 
   test('POST /api/credential/username updates the authenticated account', async () => {
-    const friendLogin = await login(ctx.baseUrl, 'friend', PASSWORD2);
+    const friendLogin = await login(ctx.baseUrl, 'creator2', PASSWORD2);
     assert.equal(friendLogin.response.status, 200);
     const response = await fetch(`${ctx.baseUrl}/api/credential/username`, {
       method: 'POST',
@@ -153,10 +156,10 @@ describe('account endpoints', () => {
         'content-type': 'application/json',
         authorization: `Bearer ${friendLogin.json.access_token}`
       },
-      body: JSON.stringify({ username: 'friend_renamed' })
+      body: JSON.stringify({ username: 'creator2_renamed' })
     });
     assert.equal(response.status, 200);
-    const relogin = await login(ctx.baseUrl, 'friend_renamed', PASSWORD2);
+    const relogin = await login(ctx.baseUrl, 'creator2_renamed', PASSWORD2);
     assert.equal(relogin.response.status, 200);
   });
 
@@ -229,13 +232,15 @@ describe('social, profile and fallback endpoints', () => {
     assert.deepEqual(body, { RewardCount: 0, SoftCurrency: 0, HardCurrency: 0, Assets: [] });
   });
 
-  test('GET /me returns the current user (MyProfile)', async () => {
+  test('GET /me returns the current user (MyProfile) with Admin status', async () => {
     const response = await authedGet(ctx.baseUrl, token, '/me');
     assert.equal(response.status, 200);
     const body = await response.json();
-    assert.equal(body.Nickname, 'fffoxie');
+    assert.equal(body.Nickname, 'creator1');
     assert.equal(body.Id, 1);
     assert.equal(body.GroupId, 1);
+    assert.equal(body.IsAdmin, true);
+    assert.equal(body.IsEmployee, true);
   });
 
   test('GET /me/balance returns UserBalance', async () => {
@@ -249,7 +254,7 @@ describe('social, profile and fallback endpoints', () => {
     assert.equal(response.status, 200);
     const body = await response.json();
     assert.equal(body.MainGroupId, 1);
-    assert.equal(body.NickName, 'fffoxie');
+    assert.equal(body.NickName, 'creator1');
   });
 
   test('GET /health reports ok', async () => {
@@ -334,7 +339,7 @@ describe('method variants', () => {
   });
 
   test('PUT /api/credential/username accepts the same body as POST', async () => {
-    const friendLogin = await login(ctx.baseUrl, 'friend_renamed', PASSWORD2);
+    const friendLogin = await login(ctx.baseUrl, 'creator2_renamed', PASSWORD2);
     assert.equal(friendLogin.response.status, 200);
     const response = await fetch(`${ctx.baseUrl}/api/credential/username`, {
       method: 'PUT',
@@ -342,7 +347,7 @@ describe('method variants', () => {
         'content-type': 'application/json',
         authorization: `Bearer ${friendLogin.json.access_token}`
       },
-      body: JSON.stringify({ username: 'friend_renamed' })
+      body: JSON.stringify({ username: 'creator2_renamed' })
     });
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), {});
@@ -354,7 +359,7 @@ describe('method variants', () => {
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         grant_type: 'password',
-        username: 'fffoxie',
+        username: 'creator1',
         password: PASSWORD1
       })
     });

@@ -36,6 +36,11 @@ export function issueAccessToken(user, ttlSeconds = config.accessTokenTtlSeconds
   const now = Math.floor(Date.now() / 1000);
   const groupId = Number(user.group_id);
   const userId = Number(user.id);
+  const isAdmin = user.is_admin === undefined ? true : Boolean(user.is_admin);
+  const isEmployee = user.is_employee === undefined ? true : Boolean(user.is_employee);
+  const isQa = user.is_qa === undefined ? true : Boolean(user.is_qa);
+  const isModerator = user.is_moderator === undefined ? true : Boolean(user.is_moderator);
+  const isArtist = user.is_artist === undefined ? true : Boolean(user.is_artist);
   const payload = {
     iss: config.publicBaseUrl,
     aud: 'friends_factory.creators_api',
@@ -61,10 +66,13 @@ export function issueAccessToken(user, ttlSeconds = config.accessTokenTtlSeconds
     NickName: user.nickname,
     name: user.nickname,
     unique_name: user.nickname,
-    employee: Boolean(user.is_employee),
-    qa: Boolean(user.is_qa),
-    moderator: Boolean(user.is_moderator),
-    artist: Boolean(user.is_artist),
+    admin: isAdmin,
+    role: 'Admin',
+    roles: ['Admin', 'Employee', 'Moderator', 'Artist', 'QA'],
+    employee: isEmployee,
+    qa: isQa,
+    moderator: isModerator,
+    artist: isArtist,
     registered_with_apple_id: false,
     onboarding_completed: Boolean(user.onboarding_completed),
     main_character_id: user.main_character_id ?? null,
@@ -72,10 +80,11 @@ export function issueAccessToken(user, ttlSeconds = config.accessTokenTtlSeconds
     UserId: userId,
     PrimaryGroupId: groupId,
     GroupIds: [groupId],
-    QA: Boolean(user.is_qa),
-    Moderator: Boolean(user.is_moderator),
-    Artist: Boolean(user.is_artist),
-    Employee: Boolean(user.is_employee),
+    Admin: isAdmin,
+    QA: isQa,
+    Moderator: isModerator,
+    Artist: isArtist,
+    Employee: isEmployee,
     RegisteredWithAppleId: false,
     OnboardingCompleted: Boolean(user.onboarding_completed),
     MainCharacterId: user.main_character_id ?? null

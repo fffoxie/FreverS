@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, describe, test } from 'node:test';
 import { startTestServer, login, authedGet, PASSWORD1, PASSWORD2 } from './helpers.js';
 import { decodeStartPack } from '../src/protobuf.js';
+import { setPublicBaseUrl } from '../src/models.js';
 
 let ctx;
 let token1;
@@ -9,11 +10,11 @@ let token2;
 
 before(async () => {
   ctx = await startTestServer();
-  const res1 = await login(ctx.baseUrl, 'fffoxie', PASSWORD1);
+  const res1 = await login(ctx.baseUrl, 'creator1', PASSWORD1);
   assert.equal(res1.response.status, 200);
   token1 = res1.json.access_token;
 
-  const res2 = await login(ctx.baseUrl, 'friend', PASSWORD2);
+  const res2 = await login(ctx.baseUrl, 'creator2', PASSWORD2);
   assert.equal(res2.response.status, 200);
   token2 = res2.json.access_token;
 });
@@ -88,12 +89,27 @@ describe('StartPack JSON and Protobuf negotiation', () => {
   });
 });
 
-describe('Account registration, profile, and social graph', () => {
-  test('POST /Account/ValidateRegistrationInfo, SuggestNicknames, and Register', async () => {
+describe('Account registration, Admin privileges, unlimited alts, and switching', () => {
+  test('Default server starts with zero accounts and never seeds fffoxie or friend', async () => {
+    const defaultServer = await startTestServer({ seed: { user1: process.env.FREVERS_USER1 || '', user2: process.env.FREVERS_USER2 || '' } });
+    try {
+      const listed = await (await fetch(`${defaultServer.baseUrl}/Account/List`)).json();
+      assert.deepEqual(listed.accounts, []);
+      const legacy1 = await login(defaultServer.baseUrl, 'fffoxie', 'anything');
+      const legacy2 = await login(defaultServer.baseUrl, 'friend', 'anything');
+      assert.equal(legacy1.response.status, 400);
+      assert.equal(legacy2.response.status, 400);
+    } finally {
+      await defaultServer.close();
+      setPublicBaseUrl(ctx.baseUrl);
+    }
+  });
+
+  test('POST /Account/ValidateRegistrationInfo, SuggestNicknames, Register, unlimited alts, and Switch', async () => {
     const valTaken = await fetch(`${ctx.baseUrl}/Account/ValidateRegistrationInfo`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ userName: 'fffoxie' })
+      body: JSON.stringify({ userName: 'creator1' })
     });
     assert.equal(valTaken.status, 200);
     assert.equal((await valTaken.json()).IsValid, false);
@@ -119,11 +135,48 @@ describe('Account registration, profile, and social graph', () => {
     const regJson = await regRes.json();
     assert.ok(regJson.access_token);
 
+    const claims = JSON.parse(Buffer.from(regJson.access_token.split('.')[1], 'base64url').toString());
+    assert.equal(claims.Admin, true);
+    assert.equal(claims.Employee, true);
+    assert.equal(claims.Moderator, true);
+
     const meRes = await authedGet(ctx.baseUrl, regJson.access_token, '/api/me');
     assert.equal(meRes.status, 200);
     const me = await meRes.json();
     assert.equal(me.Nickname, 'newlocaluser');
+    assert.equal(me.IsAdmin, true);
+    assert.equal(me.IsEmployee, true);
+    assert.equal(me.IsStarCreator, true);
     assert.ok(me.MainCharacterId > 0);
+
+    // Create multiple unlimited alts
+    const altTokens = [];
+    for (let i = 1; i <= 4; i += 1) {
+      const altRes = await fetch(`${ctx.baseUrl}/Account/RegisterTemporaryAccount`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ createNew: true })
+      });
+      assert.equal(altRes.status, 200);
+      const altJson = await altRes.json();
+      altTokens.push(altJson.access_token);
+    }
+    const altMe = await (await authedGet(ctx.baseUrl, altTokens[3], '/api/me')).json();
+    assert.equal(altMe.IsAdmin, true);
+    assert.match(altMe.Nickname, /^alt_\d+$/);
+
+    // Easy account switching via /Account/Switch
+    const switchToAlt2 = await fetch(`${ctx.baseUrl}/Account/Switch`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'alt_2' })
+    });
+    assert.equal(switchToAlt2.status, 200);
+    const switchedJson = await switchToAlt2.json();
+    assert.equal(switchedJson.activeAccount.username, 'alt_2');
+    assert.equal(switchedJson.activeAccount.isAdmin, true);
+    const switchedMe = await (await authedGet(ctx.baseUrl, switchedJson.access_token, '/api/me')).json();
+    assert.equal(switchedMe.Nickname, 'alt_2');
   });
 
   test('PUT /api/me, balance initialization, follow/unfollow, and block/unblock', async () => {
