@@ -65,8 +65,13 @@ failure stops the run and **no APK is written to `output/`**.
 8. `keystore` — creates `~/.frevers/frevers.keystore` (password in
    `~/.frevers/keystore.pass`, mode 600) on first run; reused afterwards. Never
    inside the repository.
-9. `sign` — `apksigner` (Termux) or uber-apk-signer (PC fallback).
-10. `md5` — records the size and MD5 shown on the dashboard.
+9. `sign` — signs with v1+v2+v3 signature schemes via `apksigner` (Termux) or
+   uber-apk-signer (PC fallback). v2/v3 signatures are required for clean
+   installation on Android 7+ / targetSdk 34.
+10. `verify` — runs `apksigner verify --verbose` and `apksigner verify -c` on the
+    output APK to confirm it is validly signed before publishing (Termux/apksigner
+    path only). A failure here means the APK will not install; no output is written.
+11. `md5` — records the size and MD5 shown on the dashboard.
 
 ## 4. Verified run (PC, x86_64, JDK 17, apktool 2.9.3)
 
@@ -114,7 +119,23 @@ this run, so Create PAPK on the phone is **unverified**. If it fails, the
 dashboard shows the exact failing step (`check-tools`, `apktool-decode`,
 `apktool-build`, `sign`, …) and the message.
 
-## 6. Fallback: build the PAPK on a PC
+## 6. Device notes: Samsung Galaxy S20 5G (Android 13 / One UI 5.1)
+
+- The Galaxy S20 still supports 32-bit apps on Android 13. Frever 4.0.5 is
+  32-bit ARM (`armeabi-v7a`) only, so **it is NOT a 64-bit-only blocker on the
+  S20** (64-bit-only blocks apply to Pixel 7+ and Galaxy S24+). The APK will
+  install on your S20 from an ABI standpoint.
+- If installation says "App not installed" / "wrong", the cause is almost always
+  a **signature mismatch**: uninstall the official Frever app first
+  (Settings → Apps → Frever → Uninstall), because the PAPK is re-signed with a
+  different certificate and cannot be installed over the official app.
+- Grant **Install unknown apps** for your browser or My Files (Settings → Apps →
+  [app] → Install unknown apps → Allow from this source), then open the downloaded
+  `Frever_4.0.5_FreverS.apk` in My Files → Downloads and tap Install.
+- Keep the FreverS server running on your PC/Termux while you play; the game
+  talks to it over your local network.
+
+## 7. Fallback: build the PAPK on a PC
 
 Same script, same steps, no device needed:
 

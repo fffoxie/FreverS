@@ -238,7 +238,7 @@ li { margin: 4px 0; }
       <input id="papk-apkpath" type="text" autocomplete="off" placeholder="analysis/Frever_4.0.5_APKPure.apk">
 
       <div class="muted" style="margin-top:8px; font-size:0.8rem; color:var(--warn)">
-        Android 13 / One UI 5.1 (Galaxy S20 5G): PAPK automatically aligns <code>resources.arsc</code> &amp; <code>.so</code> libraries and signs v1+v2+v3. Always uninstall any existing Play Store/APKPure Frever install first so signatures do not conflict, and use a standalone <code>.apk</code> (not <code>.xapk</code>).
+        Android 13 / One UI 5.1 (Galaxy S20 5G): PAPK aligns <code>resources.arsc</code> &amp; <code>.so</code> libraries and signs v1+v2+v3. Frever 4.0.5 is 32-bit ARM (<code>armeabi-v7a</code>); the Galaxy S20 still supports 32-bit apps on Android 13, so no 64-bit blocker on your S20. Always uninstall any existing Play Store/APKPure Frever install first so signatures do not conflict, and use a standalone <code>.apk</code> (not <code>.xapk</code>).
       </div>
 
       <button class="primary" id="papk-btn" type="button" style="margin-top:12px">Create PAPK</button>
@@ -247,6 +247,17 @@ li { margin: 4px 0; }
       <div id="papk-state" class="muted" style="margin-top:10px" aria-live="polite"></div>
       <div id="papk-fix-box" class="card" style="margin-top:10px; border-color: var(--warn); background: rgba(255, 179, 0, 0.08);" hidden></div>
       <pre id="papk-steps" hidden></pre>
+
+      <div id="papk-install-card" class="card" style="margin-top:12px; border-color: var(--ok); background: rgba(10, 125, 51, 0.08);" hidden>
+        <div style="font-weight:600; margin-bottom:6px; color:var(--ok)">Install on your Samsung Galaxy S20 (Android 13 / One UI 5.1)</div>
+        <ol style="margin:2px 0 2px 16px; padding:0; font-size:0.85rem; line-height:1.5">
+          <li>Uninstall the official Frever app first (<b>Settings → Apps → Frever → Uninstall</b>). Installing the PAPK over it fails because the signature changed.</li>
+          <li>Grant install permission: <b>Settings → Apps → [your browser / My Files] → Install unknown apps → Allow from this source</b>.</li>
+          <li>Download <code>Frever_4.0.5_FreverS.apk</code> from the link above, then open it in <b>My Files → Downloads</b> and tap Install.</li>
+          <li>Open Frever and log in — it will point at your local FreverS server.</li>
+        </ol>
+        <div class="muted" style="margin-top:6px; font-size:0.8rem">Keep the FreverS server running on your PC/Termux while you play; the game talks to it over your local network.</div>
+      </div>
     </div>
   </section>
 
@@ -384,6 +395,7 @@ function render(s) {
     $('papk-steps').hidden = true;
     $('papk-fix-box').hidden = true;
     $('papk-retry-btn').hidden = true;
+    $('papk-install-card').hidden = true;
   } else if (s.papk.state === 'ok') {
     $('papk-state').innerHTML = '<span class="status ok">Built successfully</span> · md5 <code>' + esc(s.papk.md5) + '</code> · ' + s.papk.size + ' bytes' +
       (s.papk.download ? '<div style="margin-top:8px"><a href="' + esc(s.papk.download) + '">Download ' + esc(s.papk.output) + '</a></div>' : '');
@@ -391,7 +403,9 @@ function render(s) {
     $('papk-steps').textContent = (s.papk.steps || []).map((x) => x.state.padEnd(7) + ' ' + x.name + ' ' + (x.detail || '')).join('\n');
     $('papk-fix-box').hidden = true;
     $('papk-retry-btn').hidden = true;
+    $('papk-install-card').hidden = false;
   } else {
+    $('papk-install-card').hidden = true;
     $('papk-state').innerHTML = '<span class="status ' + (s.papk.state === 'running' ? 'warn' : 'bad') + '">' + esc(s.papk.state).toUpperCase() + '</span>' +
       (s.papk.failedStep ? ' · failed at step <code>' + esc(s.papk.failedStep) + '</code>' : '');
     $('papk-steps').hidden = false;

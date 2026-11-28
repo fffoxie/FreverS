@@ -448,6 +448,17 @@ function runSteps({ status, step, url, out, apkOverride }) {
     return `${outputPath(out)} (v1+v2+v3 verified & aligned for Android 13 / One UI 5.1)`;
   });
 
+  // Verify the signed APK before publishing it: a corrupt or invalidly signed
+  // APK fails to install on Android ("App not installed"), so fail fast here
+  // instead of writing a broken file to output/.
+  step('verify', () => {
+    if (tools.apksigner.kind === 'apksigner') {
+      run(tools.apksigner.cmd, ['verify', '--verbose', outputPath(out)]);
+      run(tools.apksigner.cmd, ['verify', '-c', outputPath(out)]);
+    }
+    return 'apksigner signature verification passed';
+  });
+
   step('md5', () => {
     status.output = OUTPUT_NAME;
     status.md5 = md5(outputPath(out));

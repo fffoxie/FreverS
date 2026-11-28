@@ -163,5 +163,5 @@ Open `http://127.0.0.1:3000/dashboard` in your browser. If connecting from a pho
 | Port 3000 (or 8080) already in use | `pkill -f "node.*src/server.js" 2>/dev/null; bash scripts/start.sh` |
 | Use port 8080 instead of 3000 | `FREVERS_PORT=8080 bash scripts/start.sh` |
 | Server stops when screen turns off | Run `termux-wake-lock` and disable Android battery optimization for Termux |
-| "App not installed" on Android | Uninstall the original Frever APK first; enable Install Unknown Apps; note Frever 4.0.5 targets 32-bit `armeabi-v7a` (devices lacking 32-bit ABI support, e.g. Pixel 7+/Galaxy S24+, block 32-bit APKs at the OS level) |
+| "App not installed" on Android (incl. Samsung Galaxy S20 5G, Android 13 / One UI 5.1) | Uninstall the official Frever app first (Settings → Apps → Frever → Uninstall): the PAPK is re-signed with a different certificate, so installing it over the official app fails with a signature mismatch. Then enable Install unknown apps for your browser/My Files and install `output/Frever_4.0.5_FreverS.apk`. Note: Frever 4.0.5 targets 32-bit `armeabi-v7a`, but the Galaxy S20 still supports 32-bit apps on Android 13, so the S20 is NOT affected by 64-bit-only blocks (those apply to Pixel 7+/Galaxy S24+). |
 | Original APK MD5 mismatch in PAPK | Run `FREVERS_SKIP_MD5=1 node scripts/papk.mjs --url http://127.0.0.1:3000/` |
