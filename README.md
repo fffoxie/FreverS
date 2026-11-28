@@ -3,9 +3,10 @@
 **FreverS (Frever RDT)** is a 100% free, local-only private server and patch toolkit for the Android app **Frever 4.0.5** (`com.FriendFactory.Frever`, versionCode 409).
 
 > **Credits & License:**
-> FreverS (Frever RDT), by fffoxie, with Jules.
+> FreverS (Frever RDT), by fffoxie, with AI agents.
 > Recreates the API contracts of the open-source **FriendFactory (Frever)** backend in a lightweight Node.js engine for Termux on Android.
 > This is a fan-made, non-commercial project and is NOT affiliated with or endorsed by Frever or Friend Factory. See `NOTICE` for details.
+> **Tribute to Jules.** 
 
 ---
 
