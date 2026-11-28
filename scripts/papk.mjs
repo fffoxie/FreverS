@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { patchMetadata } from './patch-metadata.mjs';
+import { alignApk, verifyApkAlignment, inspectZipEntries } from './zipalign.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const analysisDir = path.join(root, 'analysis');
@@ -136,6 +137,85 @@ export function outputPath(dir = outDir) {
   return path.join(dir, OUTPUT_NAME);
 }
 
+/**
+ * Patch decoded AndroidManifest.xml so it installs & runs cleanly on Android 13 /
+ * Samsung One UI 5.1 (Galaxy S20 5G) against a local HTTP FreverS server.
+ */
+export function patchAndroidManifest(xml, { resDir = null } = {}) {
+  if (!xml.includes('<application')) throw new Error('no <application> tag');
+
+  // 1. Ensure android:usesCleartextTraffic="true"
+  if (/android:usesCleartextTraffic\s*=\s*"[^"]*"/.test(xml)) {
+    xml = xml.replace(/android:usesCleartextTraffic\s*=\s*"[^"]*"/g, 'android:usesCleartextTraffic="true"');
+  } else {
+    xml = xml.replace(/<application\b/, '<application android:usesCleartextTraffic="true"');
+  }
+
+  // 2. Ensure android:extractNativeLibs="true" so armeabi-v7a .so libs load reliably
+  if (/android:extractNativeLibs\s*=\s*"[^"]*"/.test(xml)) {
+    xml = xml.replace(/android:extractNativeLibs\s*=\s*"[^"]*"/g, 'android:extractNativeLibs="true"');
+  } else {
+    xml = xml.replace(/<application\b/, '<application android:extractNativeLibs="true"');
+  }
+
+  // 3. Remove flags that cause Android 13 / Samsung PackageInstaller rejection
+  xml = xml.replace(/\s+android:testOnly\s*=\s*"[^"]*"/g, '');
+  xml = xml.replace(/\s+android:isSplitRequired\s*=\s*"[^"]*"/g, '');
+  xml = xml.replace(/\s+android:requiredSplitTypes\s*=\s*"[^"]*"/g, '');
+  xml = xml.replace(/\s+android:splitTypes\s*=\s*"[^"]*"/g, '');
+  xml = xml.replace(/<meta-data\b[^>]*android:name="com\.android\.vending\.(?:splits(?:\.required)?|derived\.apk\.id)"[^>]*\/>\s*/g, '');
+
+  // 4. Ensure every <activity>, <activity-alias>, <service>, <receiver> with <intent-filter>
+  //    has android:exported defined (strictly enforced on Android 12/13+ targetSdk >= 31).
+  xml = xml.replace(
+    /<(activity|activity-alias|service|receiver)\b([^>]*)>([\s\S]*?)<\/\1>/g,
+    (full, tag, attrs, inner) => {
+      if (!inner.includes('<intent-filter') || /android:exported\s*=/.test(attrs)) {
+        return full;
+      }
+      return `<${tag} android:exported="true"${attrs}>${inner}</${tag}>`;
+    }
+  );
+
+  // 5. If networkSecurityConfig is referenced, allow cleartext inside that XML too
+  const nscMatch = /android:networkSecurityConfig\s*=\s*"@xml\/([A-Za-z0-9_.-]+)"/.exec(xml);
+  if (nscMatch && resDir) {
+    const nscFile = path.join(resDir, 'xml', `${nscMatch[1]}.xml`);
+    if (fs.existsSync(nscFile)) {
+      let nscXml = fs.readFileSync(nscFile, 'utf8');
+      nscXml = nscXml.replace(/cleartextTrafficPermitted\s*=\s*"false"/g, 'cleartextTrafficPermitted="true"');
+      if (!nscXml.includes('cleartextTrafficPermitted="true"')) {
+        nscXml = nscXml.replace(/<network-security-config\b[^>]*>/, '$&\n    <base-config cleartextTrafficPermitted="true" />');
+      }
+      fs.writeFileSync(nscFile, nscXml);
+    }
+  }
+
+  return xml;
+}
+
+/**
+ * Ensure apktool.yml keeps resources.arsc and .so files uncompressed when rebuilding.
+ */
+export function patchApktoolYml(ymlText) {
+  let out = ymlText;
+  if (!out.includes('doNotCompress:')) {
+    out += '\ndoNotCompress:\n- resources.arsc\n- so\n';
+    return out;
+  }
+  const hasArsc = /(?:^|\n)-\s*(?:resources\.arsc|arsc)\s*(?:\n|$)/.test(out);
+  const hasSo = /(?:^|\n)-\s*so\s*(?:\n|$)/.test(out);
+  if (!hasArsc || !hasSo) {
+    out = out.replace(/doNotCompress:\s*\n/, (m) => {
+      let add = '';
+      if (!hasArsc) add += '- resources.arsc\n';
+      if (!hasSo) add += '- so\n';
+      return `${m}${add}`;
+    });
+  }
+  return out;
+}
+
 export function createPapk({ url = lanUrl(), apkPath, statusPath = statusFile, logPath = logFile, out = outDir } = {}) {
   const status = { state: 'running', url, startedAt: new Date().toISOString(), steps: [] };
   fs.mkdirSync(path.dirname(logPath), { recursive: true });
@@ -217,6 +297,17 @@ function runSteps({ status, step, url, out, apkOverride }) {
       }
     }
 
+    // Verify the file is a real single APK ZIP (not an HTML download page or renamed XAPK split container)
+    const entries = inspectZipEntries(apkFile);
+    const hasManifest = entries.some((e) => e.name === 'AndroidManifest.xml');
+    const isXapk = entries.some((e) => e.name === 'manifest.json') && entries.some((e) => e.name.toLowerCase().endsWith('.apk'));
+    if (isXapk) {
+      throw new Error(`${apkFile} is an XAPK split bundle, not a standalone APK. Extract the base + split APKs or use the standalone Frever_4.0.5_APKPure.apk.`);
+    }
+    if (!hasManifest) {
+      throw new Error(`${apkFile} is missing AndroidManifest.xml and is not a valid Android APK.`);
+    }
+
     const sum = md5(apkFile);
     const skipMd5 = process.env.FREVERS_SKIP_MD5 === '1';
     if (!skipMd5 && sum !== ORIGINAL_MD5) {
@@ -228,8 +319,8 @@ function runSteps({ status, step, url, out, apkOverride }) {
   step('check-tools', () => {
     tools = findTools();
     const missing = ['java', 'apktool', 'apksigner', 'keytool'].filter((k) => !tools[k]);
-    if (missing.length) throw new Error(`missing tools: ${missing.join(', ')}. Termux: pkg install openjdk-17 apktool apksigner; otherwise build on a PC (docs/papk.md)`);
-    return `apktool=${tools.apktool.cmd} signer=${tools.apksigner.kind}`;
+    if (missing.length) throw new Error(`missing tools: ${missing.join(', ')}. Termux: pkg install openjdk-21 apktool apksigner; otherwise build on a PC (docs/papk.md)`);
+    return `apktool=${tools.apktool.cmd} signer=${tools.apksigner.kind} zipalign=${tools.zipalign || 'built-in-js'}`;
   });
 
   const decoded = path.join(workDir, 'decoded');
@@ -252,12 +343,15 @@ function runSteps({ status, step, url, out, apkOverride }) {
 
   step('patch-manifest-cleartext', () => {
     const file = path.join(decoded, 'AndroidManifest.xml');
-    let xml = fs.readFileSync(file, 'utf8');
-    if (xml.includes('usesCleartextTraffic')) throw new Error('manifest already has usesCleartextTraffic; refusing to guess');
-    if (!xml.includes('<application ')) throw new Error('no <application> tag');
-    xml = xml.replace('<application ', '<application android:usesCleartextTraffic="true" ');
-    fs.writeFileSync(file, xml);
-    return 'android:usesCleartextTraffic=true';
+    const xml = fs.readFileSync(file, 'utf8');
+    const patched = patchAndroidManifest(xml, { resDir: path.join(decoded, 'res') });
+    fs.writeFileSync(file, patched);
+
+    const ymlPath = path.join(decoded, 'apktool.yml');
+    if (fs.existsSync(ymlPath)) {
+      fs.writeFileSync(ymlPath, patchApktoolYml(fs.readFileSync(ymlPath, 'utf8')));
+    }
+    return 'usesCleartextTraffic=true, extractNativeLibs=true, Android 13 exported/split checks applied';
   });
 
   const unsigned = path.join(workDir, 'unsigned.apk');
@@ -274,20 +368,41 @@ function runSteps({ status, step, url, out, apkOverride }) {
     if (fs.existsSync(keystore) && fs.existsSync(passFile)) return `reusing ${keystore}`;
     const pass = crypto.randomBytes(18).toString('base64url');
     fs.writeFileSync(passFile, pass, { mode: 0o600 });
-    run(tools.keytool, ['-genkeypair', '-keystore', keystore, '-storepass', pass, '-keypass', pass, '-alias', 'frevers',
-      '-keyalg', 'RSA', '-keysize', '2048', '-validity', '10000', '-dname', 'CN=FreverS local']);
+    run(tools.keytool, [
+      '-genkeypair',
+      '-keystore', keystore,
+      '-storetype', 'PKCS12',
+      '-storepass', pass,
+      '-keypass', pass,
+      '-alias', 'frevers',
+      '-keyalg', 'RSA',
+      '-sigalg', 'SHA256withRSA',
+      '-keysize', '2048',
+      '-validity', '10000',
+      '-dname', 'CN=FreverS local'
+    ]);
     return `generated ${keystore} (outside the repository)`;
   });
 
   const aligned = path.join(workDir, 'aligned.apk');
   step('zipalign', () => {
+    let used = 'built-in-js';
     if (tools.zipalign) {
       run(tools.zipalign, ['-p', '-f', '4', unsigned, aligned]);
-      return 'aligned 4-byte boundaries';
+      used = tools.zipalign;
+      const check = verifyApkAlignment(aligned);
+      if (!check.ok) {
+        alignApk(unsigned, aligned);
+        used = `${tools.zipalign} + built-in-js`;
+      }
     } else {
-      fs.copyFileSync(unsigned, aligned);
-      return 'zipalign binary not present; skipped (alignment done by apktool)';
+      alignApk(unsigned, aligned);
     }
+    const finalCheck = verifyApkAlignment(aligned);
+    if (!finalCheck.ok) {
+      throw new Error(`APK alignment verification failed: ${finalCheck.issues.slice(0, 3).join('; ')}`);
+    }
+    return `${used} (${finalCheck.checkedAligned} uncompressed entries 4-byte/4KB aligned)`;
   });
 
   step('sign', () => {
@@ -295,17 +410,42 @@ function runSteps({ status, step, url, out, apkOverride }) {
     fs.mkdirSync(out, { recursive: true });
     const signedTmp = path.join(workDir, 'signed.apk');
     if (tools.apksigner.kind === 'apksigner') {
-      run(tools.apksigner.cmd, ['sign', '--ks', keystore, '--ks-pass', `file:${passFile}`, '--ks-key-alias', 'frevers', '--out', signedTmp, aligned]);
+      run(tools.apksigner.cmd, [
+        'sign',
+        '--ks', keystore,
+        '--ks-pass', `file:${passFile}`,
+        '--ks-key-alias', 'frevers',
+        '--v1-signing-enabled', 'true',
+        '--v2-signing-enabled', 'true',
+        '--v3-signing-enabled', 'true',
+        '--min-sdk-version', '28',
+        '--out', signedTmp,
+        aligned
+      ]);
+      run(tools.apksigner.cmd, ['verify', '--min-sdk-version', '28', signedTmp]);
     } else {
       const dir = path.join(workDir, 'signed');
-      run(tools.apksigner.cmd, [...tools.apksigner.args, '-a', aligned, '--ks', keystore, '--ksAlias', 'frevers',
-        '--ksPass', pass, '--ksKeyPass', pass, '--allowResign', '-o', dir]);
+      run(tools.apksigner.cmd, [
+        ...tools.apksigner.args,
+        '-a', aligned,
+        '--ks', keystore,
+        '--ksAlias', 'frevers',
+        '--ksPass', pass,
+        '--ksKeyPass', pass,
+        '--allowResign',
+        '-o', dir
+      ]);
       const f = fs.readdirSync(dir).find((n) => n.endsWith('.apk'));
       if (!f) throw new Error('signer produced no APK');
       fs.copyFileSync(path.join(dir, f), signedTmp);
+      run(tools.apksigner.cmd, [...tools.apksigner.args, '-a', signedTmp, '-y']);
+    }
+    const alignAfterSign = verifyApkAlignment(signedTmp);
+    if (!alignAfterSign.ok) {
+      throw new Error(`Post-sign alignment check failed: ${alignAfterSign.issues.slice(0, 3).join('; ')}`);
     }
     fs.copyFileSync(signedTmp, outputPath(out));
-    return outputPath(out);
+    return `${outputPath(out)} (v1+v2+v3 verified & aligned for Android 13 / One UI 5.1)`;
   });
 
   step('md5', () => {

@@ -283,12 +283,21 @@ export async function handleDashboard({ req, res, method, path: p, db, body = {}
   if (download && method === 'GET') {
     const file = path.join(outDir, download[1]);
     if (!fs.existsSync(file)) return { status: 404, bytes: send(res, 404, 'text/plain', 'not found') };
-    return {
-      status: 200,
-      bytes: send(res, 200, 'application/vnd.android.package-archive', fs.readFileSync(file), {
-        'content-disposition': `attachment; filename="${download[1]}"`
-      })
-    };
+    const stat = fs.statSync(file);
+    res.writeHead(200, {
+      'content-type': 'application/vnd.android.package-archive',
+      'content-length': stat.size,
+      'cache-control': 'no-store',
+      'content-disposition': `attachment; filename="${download[1]}"`
+    });
+    await new Promise((resolve, reject) => {
+      const stream = fs.createReadStream(file);
+      stream.on('error', reject);
+      res.on('finish', resolve);
+      res.on('close', resolve);
+      stream.pipe(res);
+    });
+    return { status: 200, bytes: stat.size };
   }
   if (p.startsWith('/dashboard')) return { status: 404, bytes: send(res, 404, 'text/plain', 'not found') };
   return null;
