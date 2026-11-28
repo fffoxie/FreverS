@@ -1,7 +1,110 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
 import { characterDto, safeJsonParse } from './models.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const CATALOG_DATA_PATH = path.join(__dirname, 'data', 'frever-open-catalog.json');
+
+function loadFreverOpenCatalog() {
+  try {
+    if (!fs.existsSync(CATALOG_DATA_PATH)) {
+      return { wardrobes: [], bodyAnimations: [], setLocations: [], umaAssets: [] };
+    }
+    const parsed = JSON.parse(fs.readFileSync(CATALOG_DATA_PATH, 'utf8'));
+    return {
+      wardrobes: Array.isArray(parsed.wardrobes) ? parsed.wardrobes : [],
+      bodyAnimations: Array.isArray(parsed.bodyAnimations) ? parsed.bodyAnimations : [],
+      setLocations: Array.isArray(parsed.setLocations) ? parsed.setLocations : [],
+      umaAssets: Array.isArray(parsed.umaAssets) ? parsed.umaAssets : []
+    };
+  } catch {
+    return { wardrobes: [], bodyAnimations: [], setLocations: [], umaAssets: [] };
+  }
+}
+
+const RAW_CATALOG = loadFreverOpenCatalog();
+
+const WARDROBE_ITEMS = RAW_CATALOG.wardrobes.map((w) => ({
+  Id: Number(w.Id),
+  Name: w.Name,
+  GenderId: Number(w.GenderId || 1),
+  WardrobeCategoryId: Number(w.WardrobeCategoryId || 1),
+  WardrobeSubCategoryIds: Array.isArray(w.WardrobeSubCategoryIds) ? w.WardrobeSubCategoryIds : [101],
+  UmaBundleId: Number(w.UmaBundleId || w.Id),
+  UmaBundle: {
+    Id: Number(w.UmaBundleId || w.Id),
+    AssetBundleName: w.Name,
+    UmaBundleTypeId: 2,
+    GenderIds: Array.isArray(w.CompatibleGenderIds) ? w.CompatibleGenderIds : [1, 2, 3],
+    Files: []
+  },
+  AssetTierId: 1,
+  AvailableForBaking: true,
+  IsNew: false,
+  Files: [],
+  CompatibleGenderIds: Array.isArray(w.CompatibleGenderIds) ? w.CompatibleGenderIds : [1, 2, 3],
+  SourceRepo: w.SourceRepo || 'frever-open',
+  AssetOffer: {
+    Id: Number(w.Id),
+    Title: w.Name,
+    SoftCurrencyPrice: 0,
+    HardCurrencyPrice: 0,
+    IsPurchased: true
+  }
+}));
+
+const BASE_BODY_ANIMATIONS = RAW_CATALOG.bodyAnimations.map((a, idx) => ({
+  Id: Number(a.Id),
+  Name: a.Name,
+  BodyAnimationCategoryId: Number(a.BodyAnimationCategoryId || 1),
+  BodyAnimationGroupId: 1,
+  AssetTierId: 1,
+  Looping: Boolean(a.Looping),
+  Locomotion: Boolean(a.Locomotion),
+  Continous: a.Continous !== undefined ? Boolean(a.Continous) : true,
+  HasFaceAnimation: Boolean(a.HasFaceAnimation),
+  OrderIndexByCategory: idx + 1,
+  SourceRepo: a.SourceRepo || 'frever-open-animation',
+  Files: [],
+  AssetOffer: null
+}));
+
+const BASE_SET_LOCATIONS = RAW_CATALOG.setLocations.map((s) => ({
+  Id: Number(s.Id),
+  Name: s.Name,
+  CategoryId: Number(s.CategoryId || 1),
+  SetLocationSubCategoryId: 1,
+  AllowPhoto: true,
+  AllowVideo: true,
+  IsNew: false,
+  IsStartPackMember: true,
+  SourceRepo: s.SourceRepo || 'frever-open-setlocation',
+  Files: [],
+  AssetOffer: null,
+  CharacterSpawnPosition: [
+    {
+      Id: Number(s.Id),
+      Name: 'Center',
+      IsDefault: true,
+      MovementTypeId: 1,
+      SpawnPositionSpaceSizeId: 2,
+      Position: { X: 0, Y: 0, Z: 0 },
+      Rotation: { X: 0, Y: 0, Z: 0 },
+      Files: []
+    }
+  ]
+}));
+
+const GLOBAL_UMA_BUNDLES = RAW_CATALOG.umaAssets.map((u, idx) => ({
+  Id: Number(u.Id || idx + 1),
+  Name: u.Name,
+  AssetBundleName: u.Name,
+  UmaBundleTypeId: 1,
+  SourceRepo: u.SourceRepo || 'frever-open-global-uma-assets',
+  Files: []
+}));
 
 export function readAssetListFile(assetRoot, filename) {
   const root = assetRoot || path.join(path.dirname(config.dbPath), 'assets');
@@ -33,23 +136,23 @@ export function readLocalCatalogJson(assetRoot) {
 const DEFAULT_WARDROBE_CATEGORIES = [
   {
     Id: 1,
-    Name: 'Tops',
+    Name: 'Tops & Jackets',
     SortOrder: 1,
     HasNew: false,
     HasSubCategoryAll: true,
     WardrobeCategoryTypeId: 1,
     Files: [],
-    SubCategories: [{ Id: 101, Name: 'T-Shirts', SortOrder: 1, HasNew: false, UmaAdjustments: [], HasFreeAssets: true, KeepOnUndressing: false }]
+    SubCategories: [{ Id: 101, Name: 'Tops & Jackets', SortOrder: 1, HasNew: false, UmaAdjustments: [], HasFreeAssets: true, KeepOnUndressing: false }]
   },
   {
     Id: 2,
-    Name: 'Bottoms',
+    Name: 'Pants & Bottoms',
     SortOrder: 2,
     HasNew: false,
     HasSubCategoryAll: true,
     WardrobeCategoryTypeId: 1,
     Files: [],
-    SubCategories: [{ Id: 201, Name: 'Pants', SortOrder: 1, HasNew: false, UmaAdjustments: [], HasFreeAssets: true, KeepOnUndressing: false }]
+    SubCategories: [{ Id: 201, Name: 'Pants & Shorts', SortOrder: 1, HasNew: false, UmaAdjustments: [], HasFreeAssets: true, KeepOnUndressing: false }]
   },
   {
     Id: 3,
@@ -59,7 +162,7 @@ const DEFAULT_WARDROBE_CATEGORIES = [
     HasSubCategoryAll: true,
     WardrobeCategoryTypeId: 1,
     Files: [],
-    SubCategories: [{ Id: 301, Name: 'Sneakers', SortOrder: 1, HasNew: false, UmaAdjustments: [], HasFreeAssets: true, KeepOnUndressing: false }]
+    SubCategories: [{ Id: 301, Name: 'Shoes', SortOrder: 1, HasNew: false, UmaAdjustments: [], HasFreeAssets: true, KeepOnUndressing: false }]
   },
   {
     Id: 4,
@@ -73,22 +176,115 @@ const DEFAULT_WARDROBE_CATEGORIES = [
   },
   {
     Id: 5,
-    Name: 'Accessories',
+    Name: 'Glasses',
     SortOrder: 5,
     HasNew: false,
     HasSubCategoryAll: true,
     WardrobeCategoryTypeId: 1,
     Files: [],
-    SubCategories: [{ Id: 501, Name: 'Glasses', SortOrder: 1, HasNew: false, UmaAdjustments: [], HasFreeAssets: true, KeepOnUndressing: false }]
+    SubCategories: [{ Id: 501, Name: 'Eyewear', SortOrder: 1, HasNew: false, UmaAdjustments: [], HasFreeAssets: true, KeepOnUndressing: false }]
+  },
+  {
+    Id: 6,
+    Name: 'Skirts',
+    SortOrder: 6,
+    HasNew: false,
+    HasSubCategoryAll: true,
+    WardrobeCategoryTypeId: 1,
+    Files: [],
+    SubCategories: [{ Id: 601, Name: 'Skirts', SortOrder: 1, HasNew: false, UmaAdjustments: [], HasFreeAssets: true, KeepOnUndressing: false }]
+  },
+  {
+    Id: 7,
+    Name: 'Outfits',
+    SortOrder: 7,
+    HasNew: false,
+    HasSubCategoryAll: true,
+    WardrobeCategoryTypeId: 1,
+    Files: [],
+    SubCategories: [{ Id: 701, Name: 'Full Outfits', SortOrder: 1, HasNew: false, UmaAdjustments: [], HasFreeAssets: true, KeepOnUndressing: false }]
+  },
+  {
+    Id: 8,
+    Name: 'Headwear',
+    SortOrder: 8,
+    HasNew: false,
+    HasSubCategoryAll: true,
+    WardrobeCategoryTypeId: 1,
+    Files: [],
+    SubCategories: [{ Id: 801, Name: 'Hats & Headwear', SortOrder: 1, HasNew: false, UmaAdjustments: [], HasFreeAssets: true, KeepOnUndressing: false }]
+  },
+  {
+    Id: 9,
+    Name: 'Jewelry',
+    SortOrder: 9,
+    HasNew: false,
+    HasSubCategoryAll: true,
+    WardrobeCategoryTypeId: 1,
+    Files: [],
+    SubCategories: [{ Id: 901, Name: 'Jewelry', SortOrder: 1, HasNew: false, UmaAdjustments: [], HasFreeAssets: true, KeepOnUndressing: false }]
+  },
+  {
+    Id: 10,
+    Name: 'Accessories',
+    SortOrder: 10,
+    HasNew: false,
+    HasSubCategoryAll: true,
+    WardrobeCategoryTypeId: 1,
+    Files: [],
+    SubCategories: [{ Id: 1001, Name: 'Accessories', SortOrder: 1, HasNew: false, UmaAdjustments: [], HasFreeAssets: true, KeepOnUndressing: false }]
+  },
+  {
+    Id: 11,
+    Name: 'Socks',
+    SortOrder: 11,
+    HasNew: false,
+    HasSubCategoryAll: true,
+    WardrobeCategoryTypeId: 1,
+    Files: [],
+    SubCategories: [{ Id: 1101, Name: 'Socks & Tights', SortOrder: 1, HasNew: false, UmaAdjustments: [], HasFreeAssets: true, KeepOnUndressing: false }]
+  },
+  {
+    Id: 12,
+    Name: 'Makeup',
+    SortOrder: 12,
+    HasNew: false,
+    HasSubCategoryAll: true,
+    WardrobeCategoryTypeId: 2,
+    Files: [],
+    SubCategories: [{ Id: 1201, Name: 'Makeup & Facepaint', SortOrder: 1, HasNew: false, UmaAdjustments: [], HasFreeAssets: true, KeepOnUndressing: true }]
+  },
+  {
+    Id: 13,
+    Name: 'Body & Face',
+    SortOrder: 13,
+    HasNew: false,
+    HasSubCategoryAll: true,
+    WardrobeCategoryTypeId: 2,
+    Files: [],
+    SubCategories: [{ Id: 1301, Name: 'Features & Skin', SortOrder: 1, HasNew: false, UmaAdjustments: [], HasFreeAssets: true, KeepOnUndressing: true }]
   }
 ];
+
+export function getWardrobeCategories() {
+  return DEFAULT_WARDROBE_CATEGORIES;
+}
+
+export function getVoiceFilters() {
+  return [
+    { Id: 1, Name: 'Natural', DisplayName: 'Natural', VoiceFilterCategoryId: 1, Pitch: 1.0, Files: [] },
+    { Id: 2, Name: 'High Pitch', DisplayName: 'High Pitch', VoiceFilterCategoryId: 1, Pitch: 1.35, Files: [] },
+    { Id: 3, Name: 'Deep Studio', DisplayName: 'Deep Studio', VoiceFilterCategoryId: 1, Pitch: 0.78, Files: [] },
+    { Id: 4, Name: 'Robot', DisplayName: 'Robot', VoiceFilterCategoryId: 1, Pitch: 1.0, Files: [] }
+  ];
+}
 
 export function buildMetadataPack() {
   return {
     BodyAnimationCategories: [
       { Id: 1, Name: 'Dance', SortOrder: 1, HasNew: false },
-      { Id: 2, Name: 'Pose', SortOrder: 2, HasNew: false },
-      { Id: 3, Name: 'Walk', SortOrder: 3, HasNew: false }
+      { Id: 2, Name: 'Pose & Idle', SortOrder: 2, HasNew: false },
+      { Id: 3, Name: 'Walk & Action', SortOrder: 3, HasNew: false }
     ],
     CameraAnimationTypes: [
       { Id: 1, Name: 'Static' },
@@ -121,7 +317,7 @@ export function buildMetadataPack() {
       { Id: 2, Name: 'Hip-Hop' },
       { Id: 3, Name: 'Electronic' }
     ],
-    GlobalUmaBundles: [],
+    GlobalUmaBundles: GLOBAL_UMA_BUNDLES,
     MovementTypes: [
       { Id: 1, Name: 'Idle' },
       { Id: 2, Name: 'Dance' },
@@ -129,8 +325,8 @@ export function buildMetadataPack() {
     ],
     OnboardingQuests: [{ Id: 1, Title: 'Welcome to FreverS' }],
     SetLocationCategories: [
-      { Id: 1, Name: 'Studios', SortOrder: 1, HasNew: false },
-      { Id: 2, Name: 'Rooms', SortOrder: 2, HasNew: false }
+      { Id: 1, Name: 'Rooms', SortOrder: 1, HasNew: false },
+      { Id: 2, Name: 'Studios & Labs', SortOrder: 2, HasNew: false }
     ],
     SpawnPositionSpaceSizes: [
       { Id: 1, Name: 'Small' },
@@ -162,7 +358,7 @@ export function buildMetadataPack() {
     UnlockCreateTemplateFromVideoOnLevel: 1,
     VfxCategories: [{ Id: 1, Name: 'Particles', SortOrder: 1, HasNew: false }],
     VoiceFilterCategories: [{ Id: 1, Name: 'Effects', SortOrder: 1 }],
-    VoiceFilters: [],
+    VoiceFilters: getVoiceFilters(),
     WardrobeCategories: DEFAULT_WARDROBE_CATEGORIES,
     WardrobeCategoryTypes: [
       { Id: 1, Name: 'Clothing' },
@@ -182,7 +378,8 @@ export function buildMetadataPack() {
     Universes: [{ Id: 1, Name: 'Frever Main' }],
     FeatureFlags: [
       { Key: 'allow_local_offline_mode', Enabled: true },
-      { Key: 'allow_character_creation', Enabled: true }
+      { Key: 'allow_character_creation', Enabled: true },
+      { Key: 'free_premium_store', Enabled: true }
     ]
   };
 }
@@ -197,6 +394,11 @@ export function buildPreFetchPack(assetRoot = null) {
     if (item.type === 'map' || item.type === 'set_location') setLocations.push(entry);
     else if (item.type === 'animation' || item.type === 'body_animation') bodyAnimations.push(entry);
     else if (item.type === 'wardrobe' || item.type === 'uma') umaBundles.push(entry);
+  }
+  if (setLocations.length === 0) {
+    for (const s of BASE_SET_LOCATIONS) {
+      setLocations.push({ Id: s.Id, Files: s.Files || [] });
+    }
   }
   return {
     BodyAnimations: bodyAnimations,
@@ -215,12 +417,13 @@ export function buildDefaultUserAssets(db, user, assetRoot = null) {
     ? db.prepare('SELECT asset_type, asset_id FROM purchased_assets WHERE group_id = ?').all(user.group_id)
     : [];
 
-  const wardrobes = new Set([1001, 1002, 1003, 1004, 1005]);
+  // Every official FriendFactory asset is unlocked & free locally
+  const wardrobes = new Set(getWardrobes().map((w) => w.Id));
   const setLocations = new Set(getSetLocations(assetRoot).map((s) => s.Id));
   const bodyAnimations = new Set(getBodyAnimations(assetRoot).map((a) => a.Id));
-  const cameraFilters = new Set([1, 2]);
-  const vfxs = new Set([1]);
-  const voiceFilters = new Set([1]);
+  const cameraFilters = new Set(getCameraFilters().map((f) => f.Id));
+  const vfxs = new Set(getVfxes().map((v) => v.Id));
+  const voiceFilters = new Set(getVoiceFilters().map((v) => v.Id));
 
   for (const row of purchased) {
     if (row.asset_type === 'wardrobe') wardrobes.add(Number(row.asset_id));
@@ -251,6 +454,7 @@ export function buildDefaultUserAssets(db, user, assetRoot = null) {
 }
 
 export function getWardrobes() {
+  if (WARDROBE_ITEMS.length > 0) return WARDROBE_ITEMS;
   return [
     { Id: 1001, Name: 'Classic Tee', GenderId: 1, WardrobeCategoryId: 1, WardrobeSubCategoryIds: [101], UmaBundleId: 1001, Files: [], CompatibleGenderIds: [1, 2, 3], AssetOffer: null },
     { Id: 1002, Name: 'Denim Jeans', GenderId: 1, WardrobeCategoryId: 2, WardrobeSubCategoryIds: [201], UmaBundleId: 1002, Files: [], CompatibleGenderIds: [1, 2, 3], AssetOffer: null },
@@ -260,19 +464,25 @@ export function getWardrobes() {
   ];
 }
 
+export function getGlobalUmaAssets() {
+  return GLOBAL_UMA_BUNDLES;
+}
+
 export function getSetLocations(assetRoot = null) {
-  const defaults = [
-    { Id: 1, Name: 'map_maya_studio', CategoryId: 1, AllowPhoto: true, AllowVideo: true, IsNew: false, Files: [], CharacterSpawnPosition: [{ Id: 1, Name: 'Center', Position: { X: 0, Y: 0, Z: 0 } }] },
-    { Id: 2, Name: 'map_main_stage', CategoryId: 1, AllowPhoto: true, AllowVideo: true, IsNew: false, Files: [], CharacterSpawnPosition: [{ Id: 2, Name: 'Stage', Position: { X: 0, Y: 0, Z: 0 } }] },
-    { Id: 3, Name: 'map_party_room', CategoryId: 2, AllowPhoto: true, AllowVideo: true, IsNew: false, Files: [], CharacterSpawnPosition: [{ Id: 3, Name: 'Center', Position: { X: 0, Y: 0, Z: 0 } }] },
-    { Id: 4, Name: 'map_laboratory', CategoryId: 2, AllowPhoto: true, AllowVideo: true, IsNew: false, Files: [], CharacterSpawnPosition: [{ Id: 4, Name: 'Center', Position: { X: 0, Y: 0, Z: 0 } }] }
-  ];
+  const defaults = BASE_SET_LOCATIONS.length > 0
+    ? [...BASE_SET_LOCATIONS]
+    : [
+        { Id: 1, Name: 'Set_SlumberPartyRoom', CategoryId: 1, AllowPhoto: true, AllowVideo: true, IsNew: false, Files: [], CharacterSpawnPosition: [{ Id: 1, Name: 'Center', Position: { X: 0, Y: 0, Z: 0 } }] },
+        { Id: 2, Name: 'Set_Laboratory', CategoryId: 2, AllowPhoto: true, AllowVideo: true, IsNew: false, Files: [], CharacterSpawnPosition: [{ Id: 2, Name: 'Center', Position: { X: 0, Y: 0, Z: 0 } }] },
+        { Id: 3, Name: 'Set_PreppyBedroom', CategoryId: 1, AllowPhoto: true, AllowVideo: true, IsNew: false, Files: [], CharacterSpawnPosition: [{ Id: 3, Name: 'Center', Position: { X: 0, Y: 0, Z: 0 } }] },
+        { Id: 4, Name: 'Set_BohemianBedroom', CategoryId: 1, AllowPhoto: true, AllowVideo: true, IsNew: false, Files: [], CharacterSpawnPosition: [{ Id: 4, Name: 'Center', Position: { X: 0, Y: 0, Z: 0 } }] }
+      ];
   const fileNames = readAssetListFile(assetRoot, 'maps.txt');
   const existingNames = new Set(defaults.map((d) => d.Name));
-  let nextId = 100;
+  let nextId = Math.max(...defaults.map((d) => d.Id), 99) + 1;
   for (const name of fileNames) {
     if (!existingNames.has(name)) {
-      defaults.push({ Id: nextId++, Name: name, CategoryId: 1, AllowPhoto: true, AllowVideo: true, IsNew: true, Files: [], CharacterSpawnPosition: [] });
+      defaults.push({ Id: nextId++, Name: name, CategoryId: 1, AllowPhoto: true, AllowVideo: true, IsNew: true, Files: [], CharacterSpawnPosition: [{ Id: nextId, Name: 'Center', Position: { X: 0, Y: 0, Z: 0 } }] });
       existingNames.add(name);
     }
   }
@@ -280,16 +490,18 @@ export function getSetLocations(assetRoot = null) {
 }
 
 export function getBodyAnimations(assetRoot = null) {
-  const defaults = [
-    { Id: 1, Name: 'anim_idle_default', BodyAnimationCategoryId: 2, Looping: true, Locomotion: false, Continous: true, HasFaceAnimation: false, Files: [] },
-    { Id: 2, Name: 'anim_dance_hiphop', BodyAnimationCategoryId: 1, Looping: true, Locomotion: false, Continous: true, HasFaceAnimation: false, Files: [] },
-    { Id: 3, Name: 'anim_dance_kpop', BodyAnimationCategoryId: 1, Looping: true, Locomotion: false, Continous: true, HasFaceAnimation: false, Files: [] },
-    { Id: 4, Name: 'anim_walk_catwalk', BodyAnimationCategoryId: 3, Looping: true, Locomotion: true, Continous: true, HasFaceAnimation: false, Files: [] },
-    { Id: 5, Name: 'anim_wave_hello', BodyAnimationCategoryId: 2, Looping: false, Locomotion: false, Continous: false, HasFaceAnimation: true, Files: [] }
-  ];
+  const defaults = BASE_BODY_ANIMATIONS.length > 0
+    ? [...BASE_BODY_ANIMATIONS]
+    : [
+        { Id: 1, Name: 'anim_idle_default', BodyAnimationCategoryId: 2, Looping: true, Locomotion: false, Continous: true, HasFaceAnimation: false, Files: [] },
+        { Id: 2, Name: 'anim_dance_hiphop', BodyAnimationCategoryId: 1, Looping: true, Locomotion: false, Continous: true, HasFaceAnimation: false, Files: [] },
+        { Id: 3, Name: 'anim_dance_kpop', BodyAnimationCategoryId: 1, Looping: true, Locomotion: false, Continous: true, HasFaceAnimation: false, Files: [] },
+        { Id: 4, Name: 'anim_walk_catwalk', BodyAnimationCategoryId: 3, Looping: true, Locomotion: true, Continous: true, HasFaceAnimation: false, Files: [] },
+        { Id: 5, Name: 'anim_wave_hello', BodyAnimationCategoryId: 2, Looping: false, Locomotion: false, Continous: false, HasFaceAnimation: true, Files: [] }
+      ];
   const fileNames = readAssetListFile(assetRoot, 'animations.txt');
   const existingNames = new Set(defaults.map((d) => d.Name));
-  let nextId = 100;
+  let nextId = Math.max(...defaults.map((d) => d.Id), 99) + 1;
   for (const name of fileNames) {
     if (!existingNames.has(name)) {
       defaults.push({ Id: nextId++, Name: name, BodyAnimationCategoryId: 1, Looping: true, Locomotion: false, Continous: false, HasFaceAnimation: false, Files: [] });
@@ -300,20 +512,26 @@ export function getBodyAnimations(assetRoot = null) {
 }
 
 export function getVfxes() {
-  return [{ Id: 1, Name: 'Sparkles', VfxCategoryId: 1, Looping: true, Files: [] }];
+  return [
+    { Id: 1, Name: 'Sparkles', VfxCategoryId: 1, Looping: true, Files: [] },
+    { Id: 2, Name: 'Neon Glow', VfxCategoryId: 1, Looping: true, Files: [] },
+    { Id: 3, Name: 'Confetti Party', VfxCategoryId: 1, Looping: true, Files: [] }
+  ];
 }
 
 export function getCameraFilters() {
   return [
     { Id: 1, Name: 'Warm Glow', CameraFilterCategoryId: 1, Files: [] },
-    { Id: 2, Name: 'Retro VHS', CameraFilterCategoryId: 2, Files: [] }
+    { Id: 2, Name: 'Retro VHS', CameraFilterCategoryId: 2, Files: [] },
+    { Id: 3, Name: 'Studio Crisp', CameraFilterCategoryId: 1, Files: [] }
   ];
 }
 
 export function getSongs() {
   return [
     { Id: 1, Name: 'Frever Beat', Artist: { Id: 1, Name: 'Frever Studio' }, GenreId: 1, Duration: 30, Files: [] },
-    { Id: 2, Name: 'Local Groove', Artist: { Id: 2, Name: 'FreverS' }, GenreId: 2, Duration: 30, Files: [] }
+    { Id: 2, Name: 'Local Groove', Artist: { Id: 2, Name: 'FreverS' }, GenreId: 2, Duration: 30, Files: [] },
+    { Id: 3, Name: 'Neon Stage', Artist: { Id: 1, Name: 'Frever Studio' }, GenreId: 3, Duration: 45, Files: [] }
   ];
 }
 
@@ -329,6 +547,17 @@ export function getTemplates() {
       CreatorNickname: 'Frever Official',
       EventId: 1,
       Files: []
+    },
+    {
+      Id: 2,
+      Title: 'Slumber Party Dance',
+      TemplateSubCategoryId: 2,
+      CharacterCount: 2,
+      UsageCount: 0,
+      CreatorId: 1001,
+      CreatorNickname: 'Star Creator',
+      EventId: 1,
+      Files: []
     }
   ];
 }
@@ -340,8 +569,8 @@ export function getTasks() {
       Name: 'First Local Clip',
       Description: 'Create a video on your local FreverS server!',
       TaskType: 0,
-      XpPayout: 50,
-      SoftCurrencyPayout: 100,
+      XpPayout: 100,
+      SoftCurrencyPayout: 5000,
       Deadline: '2099-12-31T23:59:59Z',
       PublishingTime: '2024-01-01T00:00:00Z',
       Files: [],
@@ -400,23 +629,115 @@ export function getEditorSettings() {
   };
 }
 
-export function getCurrentSeason() {
+export function getCurrentSeason(isPremium = true) {
   return {
     Id: 1,
-    Title: 'FreverS Revival Season',
-    Description: 'Local private server season',
+    Title: 'FreverS Free All-Access Pass',
+    Description: 'All premium rewards, outfits, Coins & Gems are 100% free on FreverS',
     StartDate: '2024-01-01T00:00:00Z',
     EndDate: '2099-12-31T23:59:59Z',
     PremiumPrice: 0,
     LevelHardCurrencyPrice: 0,
     MarketingScreenshots: [],
+    UserSeason: {
+      SeasonId: 1,
+      IsPremium: Boolean(isPremium),
+      Level: 1,
+      Xp: 0
+    },
     Levels: [
-      { Id: 1, Level: 1, XpRequired: 0, Rewards: [{ Id: 1, Level: 1, SoftCurrency: 100, HardCurrency: 10, Xp: 0, Title: 'Starter Reward', IsPremium: false, Files: [] }] }
+      {
+        Id: 1,
+        Level: 1,
+        XpRequired: 0,
+        Rewards: [
+          { Id: 1, Level: 1, SoftCurrency: 10000, HardCurrency: 1000, Xp: 0, Title: 'Free Welcome Pack', IsPremium: false, Files: [] },
+          { Id: 2, Level: 1, SoftCurrency: 25000, HardCurrency: 5000, Xp: 0, Title: 'Free Premium Pass Bonus', IsPremium: true, Files: [] }
+        ]
+      },
+      {
+        Id: 2,
+        Level: 2,
+        XpRequired: 50,
+        Rewards: [
+          { Id: 3, Level: 2, SoftCurrency: 10000, HardCurrency: 2500, Xp: 0, Title: 'Studio Pack', IsPremium: false, Files: [] },
+          { Id: 4, Level: 2, SoftCurrency: 50000, HardCurrency: 10000, Xp: 0, Title: 'VIP Creator Vault', IsPremium: true, Files: [] }
+        ]
+      }
     ],
     Quests: [
-      { Id: 1, Title: 'Log in locally', Description: 'Connect to FreverS', Xp: 50, SoftCurrency: 100, Type: 'Daily', Value: 1, CurrentProgress: 1, IsClaimed: false }
+      { Id: 1, Title: 'Log in locally', Description: 'Connect to FreverS', Xp: 50, SoftCurrency: 5000, HardCurrency: 500, Type: 'Daily', Value: 1, CurrentProgress: 1, IsClaimed: false }
     ]
   };
+}
+
+export function getAvailableOffers() {
+  return {
+    CurrencyExchange: [
+      { Id: 1, HardCurrencyRequired: 0, SoftCurrencyGiven: 10000, Title: 'Free 10,000 Coins' },
+      { Id: 2, HardCurrencyRequired: 0, SoftCurrencyGiven: 100000, Title: 'Free 100,000 Coins' }
+    ],
+    InAppProducts: [
+      {
+        Id: 1,
+        Title: 'Free Coin Bag (100,000 Coins)',
+        Description: 'Claim 100,000 free Coins locally',
+        IsFree: true,
+        IsSeasonPass: false,
+        ReferencePriceUsdCents: 0,
+        AppStoreProductRef: 'frevers.coins.100k',
+        PlayMarketProductRef: 'frevers.coins.100k',
+        SoftCurrency: 100000,
+        HardCurrency: 0,
+        Files: []
+      },
+      {
+        Id: 2,
+        Title: 'Free Gem Chest (100,000 Gems)',
+        Description: 'Claim 100,000 free Gems locally',
+        IsFree: true,
+        IsSeasonPass: false,
+        ReferencePriceUsdCents: 0,
+        AppStoreProductRef: 'frevers.gems.100k',
+        PlayMarketProductRef: 'frevers.gems.100k',
+        SoftCurrency: 0,
+        HardCurrency: 100000,
+        Files: []
+      },
+      {
+        Id: 3,
+        Title: 'Free Season Pass',
+        Description: 'Full Season Pass unlocked for $0',
+        IsFree: true,
+        IsSeasonPass: true,
+        ReferencePriceUsdCents: 0,
+        AppStoreProductRef: 'frevers.season.pass.free',
+        PlayMarketProductRef: 'frevers.season.pass.free',
+        SoftCurrency: 50000,
+        HardCurrency: 10000,
+        Files: []
+      }
+    ],
+    HardCurrencyOffers: [
+      { Id: 10, Title: 'Free 10,000 Gems', HardCurrencyGiven: 10000, SoftCurrencyGiven: 0, PriceUsdCents: 0, IsFree: true },
+      { Id: 11, Title: 'Free 100,000 Gems + Coins', HardCurrencyGiven: 100000, SoftCurrencyGiven: 100000, PriceUsdCents: 0, IsFree: true }
+    ]
+  };
+}
+
+export function getStoreDeals() {
+  const sampleWardrobes = getWardrobes().slice(0, 6);
+  return sampleWardrobes.map((w, idx) => ({
+    Id: idx + 1,
+    AssetOfferId: Number(w.Id),
+    Title: w.Name,
+    Description: 'Unlocked for $0 on FreverS',
+    SoftCurrencyPrice: 0,
+    HardCurrencyPrice: 0,
+    IsPurchased: true,
+    Assets: [{ AssetId: Number(w.Id), AssetType: 'Wardrobe', Title: w.Name }],
+    Files: []
+  }));
 }
 
 export function paginate(items, skip = 0, take = 50) {
@@ -428,3 +749,4 @@ export function paginate(items, skip = 0, take = 50) {
 export function parseStorageJson(raw, fallback) {
   return safeJsonParse(raw, fallback);
 }
+

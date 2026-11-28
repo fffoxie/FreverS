@@ -14,10 +14,12 @@ import {
 } from './models.js';
 import {
   getWardrobes,
+  getWardrobeCategories,
   getSetLocations,
   getBodyAnimations,
   getVfxes,
   getCameraFilters,
+  getVoiceFilters,
   getSongs,
   paginate
 } from './catalog.js';
@@ -339,21 +341,40 @@ export function getWardrobeById(ctx) {
 
 export function getWardrobeList(ctx) {
   authenticate(ctx, false);
-  const skip = ctx.body?.Skip ?? ctx.body?.skip ?? 0;
-  const take = ctx.body?.Take ?? ctx.body?.take ?? 50;
-  return { body: paginate(getWardrobes(), skip, take) };
+  const body = ctx.body || {};
+  const skip = body.Skip ?? body.skip ?? 0;
+  const take = body.Take ?? body.take ?? 50;
+  const catId = body.WardrobeCategoryId ?? body.wardrobeCategoryId ?? null;
+  const subCatId = body.WardrobeSubCategoryId ?? body.wardrobeSubCategoryId ?? null;
+  const genderId = body.GenderId ?? body.genderId ?? null;
+  const filter = String(body.Name ?? body.Filter ?? body.filter ?? '').trim().toLowerCase();
+
+  let items = getWardrobes();
+  if (catId) items = items.filter((w) => Number(w.WardrobeCategoryId) === Number(catId));
+  if (subCatId) items = items.filter((w) => Array.isArray(w.WardrobeSubCategoryIds) && w.WardrobeSubCategoryIds.includes(Number(subCatId)));
+  if (genderId) items = items.filter((w) => Number(w.GenderId) === Number(genderId) || (w.CompatibleGenderIds || []).includes(Number(genderId)));
+  if (filter) items = items.filter((w) => w.Name.toLowerCase().includes(filter));
+  return { body: paginate(items, skip, take) };
 }
 
 export function getWardrobesByNames(ctx) {
   authenticate(ctx, false);
   const names = Array.isArray(ctx.body?.WardrobeNames || ctx.body?.Names) ? ctx.body.WardrobeNames || ctx.body.Names : [];
-  if (names.length === 0) return { body: getWardrobes() };
+  if (names.length === 0) return { body: paginate(getWardrobes(), 0, 50) };
   return { body: getWardrobes().filter((w) => names.includes(w.Name)) };
+}
+
+export function getWardrobesByIds(ctx) {
+  authenticate(ctx, false);
+  const raw = Array.isArray(ctx.body) ? ctx.body : ctx.body?.Ids || ctx.body?.ids || [];
+  const ids = new Set(raw.map(Number).filter(Number.isFinite));
+  if (ids.size === 0) return { body: [] };
+  return { body: getWardrobes().filter((w) => ids.has(Number(w.Id))) };
 }
 
 export function getWardrobeCategoriesByGender(ctx) {
   authenticate(ctx, false);
-  return { body: [] };
+  return { body: getWardrobeCategories() };
 }
 
 export function getSetLocationById(ctx) {
@@ -378,9 +399,15 @@ export function getSetLocationBackgrounds(ctx) {
 
 export function getBodyAnimationList(ctx) {
   authenticate(ctx, false);
-  const skip = ctx.body?.Skip ?? 0;
-  const take = ctx.body?.Take ?? 50;
-  return { body: paginate(getBodyAnimations(ctx.assetRoot), skip, take) };
+  const body = ctx.body || {};
+  const skip = body.Skip ?? body.skip ?? 0;
+  const take = body.Take ?? body.take ?? 50;
+  const catId = body.BodyAnimationCategoryId ?? body.bodyAnimationCategoryId ?? null;
+  const filter = String(body.Name ?? body.Filter ?? body.filter ?? '').trim().toLowerCase();
+  let items = getBodyAnimations(ctx.assetRoot);
+  if (catId) items = items.filter((a) => Number(a.BodyAnimationCategoryId) === Number(catId));
+  if (filter) items = items.filter((a) => a.Name.toLowerCase().includes(filter));
+  return { body: paginate(items, skip, take) };
 }
 
 export function getBodyAnimationByIds(ctx) {
@@ -405,6 +432,17 @@ export function getVfxList(ctx) {
 export function getCameraFilterList(ctx) {
   authenticate(ctx, false);
   return { body: getCameraFilters() };
+}
+
+export function getVoiceFilterList(ctx) {
+  authenticate(ctx, false);
+  return { body: getVoiceFilters() };
+}
+
+export function getVoiceFilterById(ctx) {
+  authenticate(ctx, false);
+  const id = Number(ctx.params.id);
+  return { body: getVoiceFilters().find((v) => v.Id === id) || getVoiceFilters()[0] };
 }
 
 export function getSongList(ctx) {
@@ -582,3 +620,56 @@ export function handleStorageDownload(ctx) {
     contentType: row?.content_type || 'application/octet-stream'
   };
 }
+
+// --- AssetServer Compatibility Routes (FileController, CdnController, ConfigsController) ---
+
+export function getPreUploadingUrl(ctx) {
+  authenticate(ctx, true);
+  const uploadId = randomUUID();
+  return {
+    body: {
+      UploadId: uploadId,
+      UploadUrl: `${getPublicBaseUrl()}/storage/upload/${uploadId}`,
+      Key: uploadId
+    }
+  };
+}
+
+export function getPreConversionUrl(ctx) {
+  authenticate(ctx, true);
+  const uploadId = randomUUID();
+  const ext = ctx.params?.fileExtension || 'mp4';
+  return {
+    body: {
+      UploadId: uploadId,
+      UploadUrl: `${getPublicBaseUrl()}/storage/upload/${uploadId}`,
+      ConversionUrl: `${getPublicBaseUrl()}/transcoding/api/Convert?uploadId=${uploadId}&ext=${encodeURIComponent(ext)}`,
+      FileExtension: ext
+    }
+  };
+}
+
+export function saveAssetUploadedFile(ctx) {
+  const user = authenticate(ctx, true);
+  return {
+    body: {
+      Ok: true,
+      AssetType: ctx.params?.assetType || 'Asset',
+      AssetId: Number(ctx.params?.id || 0),
+      UploadId: ctx.params?.uploadId || '',
+      GroupId: Number(user.group_id)
+    }
+  };
+}
+
+export function getAssetServerConfigs(ctx) {
+  authenticate(ctx, false);
+  return {
+    body: {
+      Ok: true,
+      SupportedPlatforms: ['Android', 'iOS'],
+      MaxFileSizeBytes: 100 * 1024 * 1024
+    }
+  };
+}
+

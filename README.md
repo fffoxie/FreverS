@@ -1,100 +1,167 @@
-# FreverS (Frever RDT - Revival Developer Tool)
+# FreverS (Frever RDT — Local Private Server & APK Patcher)
 
-**FreverS (Frever RDT)** is a 100% free, local-only private server and patch toolkit for the Android app **Frever 4.0.5** (`com.FriendFactory.Frever`, versionCode 409).
+**FreverS** is a complete, 100% free, offline/local private server and Termux APK patching toolkit for **Frever 4.0.5** (`com.FriendFactory.Frever`, versionCode `409`), built from the open-source [FriendFactory](https://github.com/FriendFactory) backend, bridge SDK, and official open asset packs.
 
-> **Credits & License:**
-> FreverS (Frever RDT), by fffoxie, with Jules.
-> Recreates the API contracts of the open-source **FriendFactory (Frever)** backend in a lightweight Node.js engine for Termux on Android.
-> This is a fan-made, non-commercial project and is NOT affiliated with or endorsed by Frever or Friend Factory. See `NOTICE` for details.
+Once installed on Termux (or Linux/PC), you can log in, create & customize characters with thousands of wardrobes/accessories, film and upload videos, apply filters/effects, watch feeds, like, comment, share, chat, and use every formerly premium feature for free indefinitely.
+
+> **Note:** Non-commercial, fan-maintained preservation tool. Not affiliated with Friend Factory AB.
 
 ---
 
-## 1. Quick Termux Installation Guide (Run Once on Android)
+## What Is Included Out of the Box
 
-Follow these exact steps in Termux on your phone. You only need to perform the setup **once**. Once complete, the server runs permanently on your device.
+* **Full Official FriendFactory Asset Catalog (`src/data/frever-open-catalog.json`):**
+  * **3,465 Wardrobe & Accessory Items** across all **13 categories**: Tops & Jackets, Pants & Bottoms, Shoes, Hair, Glasses, Skirts, Outfits, Headwear, Jewelry, Accessories, Socks, Makeup, and Body & Face.
+  * **1,472 Body Animations & Poses** from `frever-open-animation-pack-1` through `4`.
+  * **6 Set Locations / Scenes**: Slumber Party Room, Laboratory, Preppy Bedroom, Bohemian Bedroom, Maya Studio, and Main Stage.
+  * **103 Global UMA Base Models & Recipes** from `frever-open-global-uma-assets`.
+* **Everything Premium Is 100% Free:**
+  * Season Pass (`IsPremium` / `HasPremiumPass`) is unlocked at **$0** cost.
+  * Unlimited **Coins (`SoftCurrency`)** and **Gems (`HardCurrency`)** via `/api/me/balance/initial` (100,000 Coins + 100,000 Gems), free $0 IAP bundles, and free currency exchanges.
+  * All wardrobes, accessories, animations, set locations, VFX, camera filters, voice filters, and store deals are unlocked and priced at **0 Coins / 0 Gems**.
+* **End-to-End Video, Social & Studio Flows:**
+  * OAuth login, account registration, character creation & outfit saving, level drafts, local file storage & transcoding, video upload/publish, web player & share links, likes, comments, notifications, followers/friends, crews, and direct/crew chat.
+
+---
+
+## 1. Quick Setup on Termux (Android)
+
+Install Termux from **F-Droid** (the Google Play version is outdated and unsupported). Run these commands once in Termux:
 
 ```bash
-# Step 1: Update Termux packages
-pkg update -y && pkg install -y git nodejs openjdk-17 python zip unzip curl
+# 1. Update packages & install runtime tools
+pkg update -y && pkg install -y git nodejs openjdk-21 apktool apksigner python zip unzip curl
 
-# Step 2: Grant storage permissions (tap Allow on your phone screen)
+# 2. Grant shared storage access (tap Allow on the Android prompt)
 termux-setup-storage
 
-# Step 3: Clone FreverS repository
+# 3. Clone FreverS
 cd ~
 git clone https://github.com/fffoxie/FreverS.git
 cd FreverS
 
-# Step 4: Run automated Termux setup
+# 4. Run automated setup (verifies Node >= 22.13, installs npm deps, creates & seeds SQLite DB)
 bash scripts/setup-termux.sh
 
-# Step 5: Start the local server (or reset & restart if already running)
+# 5. Start the local server
 bash scripts/start.sh
 ```
 
-After starting, open the web dashboard in your phone browser:
-**[http://127.0.0.1:8080/dashboard](http://127.0.0.1:8080/dashboard)**
+By default the server listens on port **`3000`** (override anytime with `FREVERS_PORT=8080 bash scripts/start.sh`):
 
-### Updating Server & Dashboard
-To pull the latest changes from GitHub, refresh dependencies, and automatically restart the server in a single command block:
+* **Dashboard & PAPK Tool:** `http://127.0.0.1:3000/dashboard`
+
+Keep Termux running in the background while using the app (`scripts/start.sh` automatically acquires `termux-wake-lock`).
+
+---
+
+## 2. Obtain & Patch the Frever APK (Create PAPK)
+
+Because the original compiled APK binary is copyrighted/large, it is **not stored inside git** (`*.apk`, `analysis/`, `data/`, and `output/` are git-ignored). You can either patch the official Frever `4.0.5` APK directly on your phone/PC or compile the open-source Unity client from source.
+
+### Option A: Patch the Official Frever 4.0.5 APK (Recommended)
+
+1. Place a clean copy of **Frever 4.0.5** (`Frever_4.0.5_APKPure.apk`) into either `~/FreverS/analysis/` or `~/FreverS/data/` (or leave it in your Android `Download/` folder for auto-detection):
+   ```bash
+   cp ~/storage/downloads/Frever_4.0.5_APKPure.apk ~/FreverS/analysis/Frever_4.0.5_APKPure.apk
+   # or:
+   cp /storage/emulated/0/Download/Frever_4.0.5_APKPure.apk ~/FreverS/data/Frever_4.0.5_APKPure.apk
+   ```
+   *(If you have a custom/modified 4.0.5 APK whose MD5 differs from `c53f40eb25c8738538981ac923871917`, run with `FREVERS_SKIP_MD5=1`.)*
+
+2. Generate the patched APK (**PAPK**):
+   * **Via Browser Dashboard:** Open `http://127.0.0.1:3000/dashboard`, go to **PAPK Tool**, verify the target URL (e.g. `http://127.0.0.1:3000/` or your LAN IP, **must be ≤ 36 characters**), and click **Create PAPK**.
+   * **Via CLI:**
+     ```bash
+     node scripts/papk.mjs --url http://127.0.0.1:3000/
+     ```
+     *(If using a custom build: `FREVERS_SKIP_MD5=1 node scripts/papk.mjs --url http://127.0.0.1:3000/`)*
+
+3. Install the generated APK from `output/Frever_4.0.5_FreverS.apk`:
+   ```bash
+   cp output/Frever_4.0.5_FreverS.apk ~/storage/downloads/Frever_4.0.5_FreverS.apk
+   ```
+   Uninstall any existing Play Store/APKPure Frever install first (so Android doesn't reject the local signing key), then open `Frever_4.0.5_FreverS.apk` in your file manager and install it.
+
+### Option B: Build from Unity Source (`FriendFactory/frever-open-unity-client`)
+
+If you want to compile a brand-new APK from C#/Unity source on a desktop PC:
+1. Clone `https://github.com/FriendFactory/frever-open-unity-client` along with `frever-open-bridge` and `frever-open-shared-scripts`.
+2. Open the project in **Unity 2022.3.28f1** with **Android Build Support (SDK/NDK/IL2CPP)** installed.
+3. Point the Bridge environment host URL to your local server URL (`http://<your-ip>:3000/`) and build an Android APK.
+
+---
+
+## 3. Logging In & Creating Accounts
+
+When `setup-termux.sh` (or `node src/seed.js`) initializes the database for the first time, two local accounts are created:
+
+* `fffoxie`
+* `friend`
+
+View their randomly generated passwords (unless you set `FREVERS_USER1_PASSWORD` / `FREVERS_USER2_PASSWORD` beforehand):
+
 ```bash
-bash scripts/update.sh
+cat data/generated-credentials.txt
 ```
 
----
-
-## 2. Obtain & Patch the Original Frever APK
-
-To generate the patched app (PAPK) that points to your local private server:
-
-1. Obtain a clean copy of **Frever 4.0.5 APK or XAPK**.
-2. Place the file on your phone in `~/FreverS/analysis/Frever_4.0.5_APKPure.apk` or in your device's `Download/` folder (`/storage/emulated/0/Download/` or `/sdcard/Download/`):
-   ```bash
-   # Standard Termux storage symlink:
-   cp ~/storage/downloads/Frever_4.0.5_APKPure.apk ~/FreverS/analysis/Frever_4.0.5_APKPure.apk
-
-   # Or direct Android internal storage path (/storage/emulated/0/Download/):
-   cp /storage/emulated/0/Download/Frever_4.0.5_APKPure.apk ~/FreverS/analysis/Frever_4.0.5_APKPure.apk
-   ```
-3. Open the web control panel at `http://127.0.0.1:8080/dashboard`, navigate to **PAPK Tool**, and tap **Create PAPK**.
+You can also register brand-new accounts directly inside the Frever app (`POST /Account/Register` or `RegisterTemporaryAccount`) — every new account automatically receives a starter character, unlocked assets, unlocked Season Pass, and free Coins/Gems.
 
 ---
 
-## 3. Complete Termux No-Unity Workflow (All-in-One Asset Setup)
+## 4. Fetching & Importing Unity Asset Repos Locally
 
-- **Star Creators:** Included by default! Calling `/group/star-creators-in-your-country` returns available Star Creator profiles.
-- **Custom VRChat Avatars, Clothing & Maps:** Full retargeting, Blender FBX import, ARKit 52 facial blendshape sliders, and custom map scene guidelines are documented in detail in [`docs/ASSET_CREATION.md`](docs/ASSET_CREATION.md).
-- **Importing Bundles & FriendFactory Asset Packs:** Ingest custom AssetBundle files locally or scan vendored FriendFactory asset repositories using:
-  ```bash
-  # Fetch FriendFactory source repositories:
-  bash scripts/fetch-vendor.sh
+The metadata catalog for all 3,465 wardrobes/accessories, 1,472 animations, 6 rooms, and 103 UMA models is **already built into FreverS**. If you also want the raw Unity source repositories (`FBX`, `.anim`, `.unity`, `_Recipe.asset`) or want to import custom `.unity3d` / AssetBundles:
 
-  # Catalog & import assets into server manifests:
-  node scripts/import-assets.mjs
-  ```
+```bash
+# 1. Clone/sync all 34 FriendFactory repositories into vendor/
+bash scripts/fetch-vendor.sh
 
----
+# 2. Scan vendor/ repos or custom bundle folders into data/assets/
+node scripts/import-assets.mjs
 
-## 4. Comprehensive Troubleshooting Matrix
+# Optional: import a specific custom AssetBundle directory
+node scripts/import-assets.mjs /path/to/my/bundles
+```
 
-| Error / Issue | Description & Exact Remediation Command |
-| --- | --- |
-| Termux Mirror Errors | Run `termux-change-repo` and select a working main repository mirror. |
-| Server Dies When Screen Locks | Run `termux-wake-lock` and disable battery optimization for Termux in Android Settings. |
-| App Not Installed / Not Compatible | Frever 4.0.5 is 32-bit ARM (`armeabi-v7a`). Some 64-bit-only phones (e.g. newer Galaxy S24/Pixel 8) block 32-bit apps. On 32-bit-capable devices (like Galaxy S20), ensure original key is uninstalled first and unknown sources permission is granted. |
-| Missing Original APK Error | Copy your Frever APK into `analysis/Frever_4.0.5_APKPure.apk` or specify path in the PAPK control panel. |
-| Port 8080 Already Busy / Server Reset | Reset and start server in a single block: `kill -9 $(lsof -t -i :8080) 2>/dev/null || pkill -f "node.*src/server.js" 2>/dev/null; bash scripts/start.sh` |
-| System Health Diagnostics | Run `bash scripts/doctor.sh` to test Git, Node version, SQLite DB, port, and unit tests. |
-| Security & Secrets Check | Run `bash scripts/check-no-secrets.sh` to verify no sensitive keys or APKs are tracked in git. |
+See [`docs/ASSET_CREATION.md`](docs/ASSET_CREATION.md) for creating custom VRChat avatars, clothing, and rooms.
 
 ---
 
-## 5. Running on Linux / Desktop PC
+## 5. Free Coins, Gems & Season Pass Endpoints
+
+Inside the app, store purchases and currency exchanges work automatically at zero cost:
+* Initial balance initialization grants **100,000 Coins** & **100,000 Gems**.
+* Opening the **Coins / Gems Shop** offers **$0** packs (`100,000 Coins`, `100,000 Gems`, and `Free Season Pass`). Completing any IAP offer or currency exchange adds Coins/Gems immediately without real billing.
+* **Season Pass** (`PUT /api/gamification/premium`) is unlocked for free (`HasPremiumPass: true`, `PremiumPrice: 0`).
+* **Asset Store Deals** (`/api/deals`) and all wardrobe/accessory `AssetOffer` entries cost **0 Coins / 0 Gems**.
+
+---
+
+## 6. Running on Linux / Desktop PC
 
 ```bash
 git clone https://github.com/fffoxie/FreverS.git
 cd FreverS
-bash scripts/setup-termux.sh
-bash scripts/start.sh
+npm install
+node src/seed.js
+npm start
 ```
-Open **`http://127.0.0.1:8080/dashboard`** in your browser.
+
+Open `http://127.0.0.1:3000/dashboard` in your browser. If connecting from a phone over Wi-Fi, pass your PC's LAN IP to PAPK (e.g. `--url http://192.168.1.50:3000/`).
+
+---
+
+## 7. Maintenance & Troubleshooting
+
+| Problem | Fix |
+| --- | --- |
+| Run full health check | `bash scripts/doctor.sh` |
+| Run automated tests | `npm test` |
+| Pull latest updates & restart | `bash scripts/update.sh` |
+| Verify no secrets/APKs in git | `bash scripts/check-no-secrets.sh` |
+| Port 3000 (or 8080) already in use | `pkill -f "node.*src/server.js" 2>/dev/null; bash scripts/start.sh` |
+| Use port 8080 instead of 3000 | `FREVERS_PORT=8080 bash scripts/start.sh` |
+| Server stops when screen turns off | Run `termux-wake-lock` and disable Android battery optimization for Termux |
+| "App not installed" on Android | Uninstall the original Frever APK first; enable Install Unknown Apps; note Frever 4.0.5 targets 32-bit `armeabi-v7a` (devices lacking 32-bit ABI support, e.g. Pixel 7+/Galaxy S24+, block 32-bit APKs at the OS level) |
+| Original APK MD5 mismatch in PAPK | Run `FREVERS_SKIP_MD5=1 node scripts/papk.mjs --url http://127.0.0.1:3000/` |

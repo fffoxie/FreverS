@@ -324,6 +324,7 @@ export function openDatabase(dbPath = config.dbPath) {
   ensureColumn(db, 'users', 'supported_star_creator_code', 'TEXT');
   ensureColumn(db, 'users', 'invitation_code', 'TEXT');
   ensureColumn(db, 'users', 'status_online_at', 'TEXT');
+  ensureColumn(db, 'users', 'is_premium', 'INTEGER NOT NULL DEFAULT 1');
 
   return db;
 }
@@ -344,21 +345,29 @@ export function seedLocalContent(db) {
         1,
         0,
         JSON.stringify({ raceId: 1, dna: [] }),
-        JSON.stringify([1001, 1002, 1003]),
+        JSON.stringify([1001, 1296, 2200]),
         JSON.stringify([])
       );
       updateMain.run(Number(info.lastInsertRowid), u.id);
     }
-    // Seed a Star Creator character for group 1001
-    insertChar.run(
-      1001,
-      'Star Creator',
-      2,
-      1,
-      JSON.stringify({ raceId: 1, dna: [] }),
-      JSON.stringify([1001, 1002, 1003]),
-      JSON.stringify([])
-    );
+    // Seed Star Creator & Public Style Preset characters with real FriendFactory wardrobe IDs
+    const presetChars = [
+      { groupId: 1001, name: 'Star Creator', genderId: 2, isStar: 1, wardrobes: [1001, 1296, 2200, 2900] },
+      { groupId: 1000, name: 'Maya Studio Host', genderId: 1, isStar: 1, wardrobes: [1002, 1737, 2201, 2671, 2950] },
+      { groupId: 1000, name: 'Frever Dancer', genderId: 1, isStar: 0, wardrobes: [1003, 1882, 2202, 2836, 3060] },
+      { groupId: 1001, name: 'Street Style', genderId: 2, isStar: 1, wardrobes: [1004, 1297, 2203, 3565] }
+    ];
+    for (const preset of presetChars) {
+      insertChar.run(
+        preset.groupId,
+        preset.name,
+        preset.genderId,
+        preset.isStar,
+        JSON.stringify({ raceId: 1, dna: [] }),
+        JSON.stringify(preset.wardrobes),
+        JSON.stringify([])
+      );
+    }
   }
 
   const crewCount = db.prepare('SELECT COUNT(*) AS n FROM crews').get().n;

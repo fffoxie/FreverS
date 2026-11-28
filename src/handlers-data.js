@@ -25,6 +25,8 @@ import {
   getLocalizationCsv,
   getEditorSettings,
   getCurrentSeason,
+  getAvailableOffers,
+  getStoreDeals,
   getSongs,
   paginate
 } from './catalog.js';
@@ -285,7 +287,7 @@ export function setOnlineStatus(ctx) {
 export function addInitialBalance(ctx) {
   const user = authenticate(ctx, true);
   if (Number(user.soft_currency || 0) === 0 && Number(user.hard_currency || 0) === 0) {
-    ctx.db.prepare('UPDATE users SET soft_currency = 500, hard_currency = 50 WHERE id = ?').run(user.id);
+    ctx.db.prepare('UPDATE users SET soft_currency = 100000, hard_currency = 100000 WHERE id = ?').run(user.id);
   }
   return { status: 204 };
 }
@@ -396,8 +398,8 @@ export function pastRewards(ctx) {
 }
 
 export function currentSeason(ctx) {
-  authenticate(ctx, false);
-  return { body: getCurrentSeason() };
+  const user = authenticate(ctx, false);
+  return { body: getCurrentSeason(user ? Boolean(user.is_premium ?? 1) : true) };
 }
 
 export function claimReward(ctx) {
@@ -410,13 +412,16 @@ export function claimReward(ctx) {
     return { body: claimPastRewards() };
   }
   ctx.db.prepare('INSERT INTO claimed_rewards (group_id, reward_key) VALUES (?, ?)').run(user.group_id, rewardKey);
-  ctx.db.prepare('UPDATE users SET soft_currency = soft_currency + 100, xp = xp + 50 WHERE id = ?').run(user.id);
-  return { body: claimPastRewards({ rewardCount: 1, softCurrency: 100, hardCurrency: 0, assets: [] }) };
+  ctx.db
+    .prepare('UPDATE users SET soft_currency = soft_currency + 1000, hard_currency = hard_currency + 250, xp = xp + 50 WHERE id = ?')
+    .run(user.id);
+  return { body: claimPastRewards({ rewardCount: 1, softCurrency: 1000, hardCurrency: 250, assets: [] }) };
 }
 
 export function buyPremium(ctx) {
-  authenticate(ctx, true);
-  return { body: { Ok: true, IsPremium: true } };
+  const user = authenticate(ctx, true);
+  ctx.db.prepare('UPDATE users SET is_premium = 1 WHERE id = ?').run(user.id);
+  return { body: { Ok: true, IsPremium: true, HasPremiumPass: true } };
 }
 
 export function bakingCharacters(ctx) {
@@ -449,33 +454,74 @@ export function questsList(ctx) {
   return { body: [] };
 }
 
-export function inAppPurchaseOffers(ctx) {
+export function legacyPurchaseOffers(ctx) {
   authenticate(ctx, false);
   return { body: [] };
 }
 
+export function inAppPurchaseOffers(ctx) {
+  authenticate(ctx, false);
+  return { body: getAvailableOffers() };
+}
+
 export function exchangeHardCurrency(ctx) {
   const user = authenticate(ctx, true);
-  const amount = Math.max(0, Number.parseInt(ctx.body?.HardCurrencyAmount || ctx.body?.hardCurrencyAmount || 10, 10) || 10);
-  ctx.db
-    .prepare('UPDATE users SET soft_currency = soft_currency + ? WHERE id = ?')
-    .run(amount * 10, user.id);
+  const exchangeOfferId = Number(ctx.body?.ExchangeOfferId ?? ctx.body?.exchangeOfferId ?? 0);
+  const softGrant =
+    exchangeOfferId === 2
+      ? 100000
+      : Math.max(10000, (Number.parseInt(ctx.body?.HardCurrencyAmount || ctx.body?.hardCurrencyAmount || 100, 10) || 100) * 100);
+  ctx.db.prepare('UPDATE users SET soft_currency = soft_currency + ? WHERE id = ?').run(softGrant, user.id);
   return { body: userBalance(findUserById(ctx.db, user.id)) };
 }
 
 export function completeInAppPurchase(ctx) {
   const user = authenticate(ctx, true);
-  return { body: { Ok: true, PendingOrderId: ctx.body?.OrderId || 'local-order', UserBalance: userBalance(user) } };
+  const body = ctx.body || {};
+  const productKey = String(body.InAppProductOfferKey ?? body.ProductRef ?? body.inAppProductOfferKey ?? '');
+  const orderId = body.PendingOrderId || body.OrderId || `frevers-order-${Date.now()}`;
+  const offers = getAvailableOffers().InAppProducts;
+  const matched = offers.find(
+    (o) =>
+      o.AppStoreProductRef === productKey ||
+      o.PlayMarketProductRef === productKey ||
+      String(o.Id) === String(body.InAppProductId ?? body.ProductId ?? '')
+  );
+
+  let softGrant = Number(matched?.SoftCurrency ?? body.SoftCurrency ?? 100000);
+  let hardGrant = Number(matched?.HardCurrency ?? body.HardCurrency ?? 100000);
+  if (matched?.IsSeasonPass || /season|pass/i.test(productKey)) {
+    ctx.db.prepare('UPDATE users SET is_premium = 1 WHERE id = ?').run(user.id);
+  }
+  ctx.db
+    .prepare('UPDATE users SET soft_currency = soft_currency + ?, hard_currency = hard_currency + ? WHERE id = ?')
+    .run(Math.max(0, softGrant), Math.max(0, hardGrant), user.id);
+
+  return {
+    body: {
+      Ok: true,
+      IsPending: false,
+      PendingOrderId: orderId,
+      OrderId: orderId,
+      UserBalance: userBalance(findUserById(ctx.db, user.id))
+    }
+  };
 }
 
 export function getDeals(ctx) {
   authenticate(ctx, false);
-  return { body: [] };
+  return { body: getStoreDeals() };
 }
 
 export function purchaseDeal(ctx) {
   const user = authenticate(ctx, true);
-  return { body: { Ok: true, UserBalance: userBalance(user) } };
+  const dealId = Number(ctx.params?.assetOfferId || 0);
+  if (dealId > 0) {
+    ctx.db
+      .prepare('INSERT OR IGNORE INTO purchased_assets (group_id, asset_type, asset_id) VALUES (?, ?, ?)')
+      .run(user.group_id, 'wardrobe', dealId);
+  }
+  return { body: { Ok: true, ErrorCode: null, UserBalance: userBalance(findUserById(ctx.db, user.id)) } };
 }
 
 export function getTaskList(ctx) {

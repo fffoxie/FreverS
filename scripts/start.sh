@@ -13,7 +13,8 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
-PORT="${FREVERS_PORT:-${PORT:-8080}}"
+PORT="${FREVERS_PORT:-${PORT:-3000}}"
+export FREVERS_PORT="$PORT"
 HOST="${FREVERS_HOST:-0.0.0.0}"
 
 # Helper function to kill processes using the port or running src/server.js

@@ -5,7 +5,7 @@ set -uo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
-PORT="${FREVERS_PORT:-${PORT:-8080}}"
+PORT="${FREVERS_PORT:-${PORT:-3000}}"
 FAILED=0
 
 echo "=== FreverS Doctor Diagnostics ==="
@@ -128,11 +128,15 @@ else
 fi
 
 # Check 9: Original APK status (PAPK tool prerequisite, non-failing)
-echo -n "[check] Original APK status (analysis/Frever_4.0.5_APKPure.apk): "
+echo -n "[check] Original APK status (analysis/ or data/ Frever_4.0.5_APKPure.apk): "
 TARGET_APK="analysis/Frever_4.0.5_APKPure.apk"
+DATA_APK="data/Frever_4.0.5_APKPure.apk"
 if [ -f "$TARGET_APK" ]; then
   APK_SIZE="$(node -p 'require("fs").statSync("analysis/Frever_4.0.5_APKPure.apk").size')"
-  echo "PRESENT ($APK_SIZE bytes)"
+  echo "PRESENT ($TARGET_APK, $APK_SIZE bytes)"
+elif [ -f "$DATA_APK" ]; then
+  APK_SIZE="$(node -p 'require("fs").statSync("data/Frever_4.0.5_APKPure.apk").size')"
+  echo "PRESENT ($DATA_APK, $APK_SIZE bytes)"
 else
   echo "MISSING (Optional for server runtime, required for Create PAPK)"
   CANDIDATE="$(node -e 'import("./scripts/papk.mjs").then(m => { const c = m.findApkCandidates(); if (c[0]) console.log(c[0]); })' 2>/dev/null || true)"
@@ -140,7 +144,7 @@ else
     echo "  Found candidate: $CANDIDATE"
     echo "  FIX: Run 'cp \"$CANDIDATE\" \"$TARGET_APK\"'"
   else
-    echo "  FIX: Copy your Frever APK to $TARGET_APK"
+    echo "  FIX: Copy your Frever APK to $TARGET_APK (or $DATA_APK)"
     echo "       Example: cp /storage/emulated/0/Download/<your-file>.apk $TARGET_APK"
     echo "       Or:      cp ~/storage/downloads/<your-file>.apk $TARGET_APK"
   fi

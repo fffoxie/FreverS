@@ -13,6 +13,7 @@ import { patchMetadata } from './patch-metadata.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const analysisDir = path.join(root, 'analysis');
+const dataDir = path.join(root, 'data');
 const workDir = path.join(analysisDir, 'papk-work');
 const outDir = path.join(root, 'output');
 const logFile = path.join(root, 'data', 'logs', 'papk.log');
@@ -21,7 +22,7 @@ const keyDir = process.env.FREVERS_KEY_DIR || path.join(os.homedir(), '.frevers'
 const ORIGINAL_MD5 = 'c53f40eb25c8738538981ac923871917';
 const OUTPUT_NAME = 'Frever_4.0.5_FreverS.apk';
 
-export function lanUrl(port = process.env.FREVERS_PORT || process.env.PORT || 8080) {
+export function lanUrl(port = process.env.FREVERS_PORT || process.env.PORT || 3000) {
   for (const list of Object.values(os.networkInterfaces())) {
     for (const i of list || []) {
       if (i.family === 'IPv4' && !i.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(i.address)) {
@@ -78,6 +79,7 @@ export function findApkCandidates() {
   const home = os.homedir();
   const searchDirs = [
     analysisDir,
+    dataDir,
     path.join(home, 'storage', 'downloads'),
     path.join(home, 'storage', 'shared', 'Download'),
     '/storage/emulated/0/Download',
@@ -92,7 +94,7 @@ export function findApkCandidates() {
       for (const f of files) {
         if (!f.toLowerCase().endsWith('.apk')) continue;
         const fullPath = path.join(dir, f);
-        if (dir === analysisDir || f.toLowerCase().includes('frever')) {
+        if (dir === analysisDir || dir === dataDir || f.toLowerCase().includes('frever')) {
           if (fs.existsSync(fullPath) && !candidates.includes(fullPath)) {
             candidates.push(fullPath);
           }
@@ -184,7 +186,10 @@ function runSteps({ status, step, url, out, apkOverride }) {
   });
 
   step('locate-original-apk', () => {
-    const rawPath = process.env.FREVERS_ORIGINAL_APK || apkOverride || path.join(analysisDir, 'Frever_4.0.5_APKPure.apk');
+    const dataApk = path.join(dataDir, 'Frever_4.0.5_APKPure.apk');
+    const analysisApk = path.join(analysisDir, 'Frever_4.0.5_APKPure.apk');
+    const defaultApk = fs.existsSync(dataApk) && !fs.existsSync(analysisApk) ? dataApk : analysisApk;
+    const rawPath = process.env.FREVERS_ORIGINAL_APK || apkOverride || defaultApk;
     apkFile = path.resolve(rawPath);
 
     if (!isAllowedPath(apkFile)) {
@@ -206,14 +211,17 @@ function runSteps({ status, step, url, out, apkOverride }) {
         status.candidateFix = copyCmd;
         throw new Error(`Original APK not found at ${apkFile}.\nFound candidate: ${primaryCandidate}\nCopy command: ${copyCmd}`);
       } else {
-        const msg = `Copy your Frever APK into ~/FreverS/analysis/ and name it Frever_4.0.5_APKPure.apk, then press Create PAPK again. If Android hides the Downloads folder, run termux-setup-storage first.`;
+        const msg = `Copy your Frever APK into ~/FreverS/analysis/ or ~/FreverS/data/ and name it Frever_4.0.5_APKPure.apk, then press Create PAPK again. If Android hides the Downloads folder, run termux-setup-storage first.`;
         status.missingInstruction = msg;
         throw new Error(`Original APK not found at ${apkFile}.\n${msg}`);
       }
     }
 
     const sum = md5(apkFile);
-    if (sum !== ORIGINAL_MD5) throw new Error(`MD5 ${sum} != expected ${ORIGINAL_MD5}`);
+    const skipMd5 = process.env.FREVERS_SKIP_MD5 === '1';
+    if (!skipMd5 && sum !== ORIGINAL_MD5) {
+      throw new Error(`MD5 ${sum} != expected ${ORIGINAL_MD5} (set FREVERS_SKIP_MD5=1 if using a custom APK build)`);
+    }
     return `${apkFile} md5=${sum}`;
   });
 

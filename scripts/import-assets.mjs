@@ -76,6 +76,16 @@ function appendLineUnique(filePath, line) {
   }
 }
 
+function walkFiles(dir, results = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === '.git') continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walkFiles(full, results);
+    else results.push(full);
+  }
+  return results;
+}
+
 export function scanVendorRepos() {
   ensureAssetStoreDirectories();
   if (!fs.existsSync(vendorDir)) {
@@ -84,6 +94,7 @@ export function scanVendorRepos() {
   }
 
   const entries = fs.readdirSync(vendorDir, { withFileTypes: true });
+  const catalogEntries = [];
   let importedCount = 0;
 
   for (const entry of entries) {
@@ -96,6 +107,20 @@ export function scanVendorRepos() {
     else if (repoName.includes('animation')) category = 'animation';
     else if (repoName.includes('wardrobe') || repoName.includes('uma')) category = 'wardrobe';
 
+    const repoFiles = walkFiles(repoPath);
+    const extractedItems = [];
+    for (const file of repoFiles) {
+      const base = path.basename(file);
+      if (category === 'map' && base.endsWith('.unity')) {
+        extractedItems.push(base.replace(/\.unity$/, ''));
+      } else if (category === 'animation' && (base.endsWith('.fbx') || base.endsWith('.anim'))) {
+        extractedItems.push(base.replace(/\.(fbx|anim)$/i, ''));
+      } else if (category === 'wardrobe' && (base.endsWith('_Recipe.asset') || base.endsWith('.fbx'))) {
+        extractedItems.push(base.replace(/_Recipe\.asset$|\.fbx$/i, ''));
+      }
+    }
+
+    const uniqueItems = [...new Set(extractedItems)];
     const assetManifest = {
       id: repoName,
       type: repoName.includes('tool') ? 'tool' : 'package',
@@ -103,6 +128,10 @@ export function scanVendorRepos() {
       name: repoName,
       author: 'FriendFactory',
       license: 'MIT',
+      price: 0,
+      unlocked: true,
+      itemCount: uniqueItems.length,
+      items: uniqueItems.slice(0, 500),
       source: repoPath,
       importedAt: new Date().toISOString()
     };
@@ -113,10 +142,22 @@ export function scanVendorRepos() {
     );
 
     updateManifestLists(assetManifest);
+    for (const itemName of uniqueItems) {
+      if (category === 'map') appendLineUnique(path.join(assetsDir, 'maps.txt'), itemName);
+      if (category === 'animation') appendLineUnique(path.join(assetsDir, 'animations.txt'), itemName);
+      catalogEntries.push({
+        id: itemName,
+        type: category,
+        sourceRepo: repoName,
+        price: 0,
+        unlocked: true
+      });
+    }
     importedCount++;
   }
 
-  console.log(`[import-assets] Cataloged ${importedCount} vendored assets in data/assets/manifest/`);
+  fs.writeFileSync(path.join(assetsDir, 'catalog.json'), JSON.stringify(catalogEntries, null, 2));
+  console.log(`[import-assets] Cataloged ${importedCount} vendored repos (${catalogEntries.length} items) in data/assets/manifest/`);
 }
 
 const isMain = process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href;

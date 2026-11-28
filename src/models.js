@@ -320,10 +320,15 @@ export function myProfile(user, db = null) {
     EmailRedacted: user.email ? user.email.replace(/^(.).*(@.*)$/, '$1***$2') : '',
     IsNicknameChangeAllowed: true,
     IsOnboardingCompleted: Boolean(user.onboarding_completed),
-    InitialAccountBalance: null,
+    InitialAccountBalance: {
+      SoftCurrency: 100000,
+      HardCurrency: 100000,
+      IsAdded: Boolean(Number(user.soft_currency || 0) > 0 || Number(user.hard_currency || 0) > 0)
+    },
     UsernameUpdateAvailableOn: null,
     HasDefaultUsername: true,
-    HasUpdatedCredentials: false
+    HasUpdatedCredentials: false,
+    HasPremiumPass: Boolean(user.is_premium ?? 1)
   };
 }
 
@@ -340,13 +345,18 @@ export function videoInfoDto(row, { db = null, viewerGroupId = null } = {}) {
   const owner = ownerRow
     ? groupShortInfo(ownerRow, ownerMainChar)
     : { Id: Number(row.group_id), Nickname: `user_${row.group_id}`, MainCharacterId: null, MainCharacterFiles: [] };
+  const fileUrl = row.file_url || `${base()}/media/video_${row.id}.mp4`;
+  const thumbnailUrl = row.thumbnail_url || `${base()}/media/thumb_${row.id}.jpg`;
 
   return {
     Id: Number(row.id),
+    Key: row.upload_id || `video-${row.id}`,
+    Version: '1',
+    GroupId: Number(row.group_id),
     Size: Number(row.size || 0),
     Duration: Number(row.duration || 5),
     CreatedTime: row.created_at ? `${row.created_at.replace(' ', 'T')}Z` : new Date().toISOString(),
-    Kpi: {
+    KPI: {
       VideoId: Number(row.id),
       Likes: Number(row.likes_count || 0),
       Views: Number(row.views_count || 0),
@@ -367,10 +377,14 @@ export function videoInfoDto(row, { db = null, viewerGroupId = null } = {}) {
     IsDeleted: Boolean(row.is_deleted),
     IsPinned: Boolean(row.is_pinned),
     Access: Number(row.access || 0),
+    PublishTypeId: 1,
+    AllowRemix: Boolean(row.is_remixable),
+    AllowComment: true,
     QualityInitial: 1.0,
     TemplateIds: safeJsonParse(row.template_ids, []),
     GeneratedTemplateId: null,
     MainTemplate: null,
+    TemplateFromVideo: { AllowFeature: true },
     TaskId: Number(row.task_id || 0),
     TaskName: '',
     IsVotingTask: false,
@@ -383,10 +397,16 @@ export function videoInfoDto(row, { db = null, viewerGroupId = null } = {}) {
     Language: 'en',
     Description: row.description || '',
     LevelId: row.level_id ? Number(row.level_id) : null,
-    FileUrl: row.file_url || `${base()}/media/video_${row.id}.mp4`,
-    ThumbnailUrl: row.thumbnail_url || `${base()}/media/thumb_${row.id}.jpg`,
-    SignedFileUrl: row.file_url || `${base()}/media/video_${row.id}.mp4`,
-    RedirectUrl: row.file_url || `${base()}/media/video_${row.id}.mp4`
+    FileUrl: fileUrl,
+    ThumbnailUrl: thumbnailUrl,
+    SignedFileUrl: fileUrl,
+    RedirectUrl: `${base()}/video/${row.id}/view`,
+    SharingUrl: `${base()}/video/watch/v-${row.id}`,
+    Links: {
+      video: fileUrl,
+      thumbnail: thumbnailUrl
+    },
+    SignedCookies: {}
   };
 }
 

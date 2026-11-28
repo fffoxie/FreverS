@@ -141,8 +141,8 @@ describe('Account registration, profile, and social graph', () => {
     });
     assert.equal(initBalRes.status, 204);
     const bal = await (await authedGet(ctx.baseUrl, token1, '/api/me/balance')).json();
-    assert.equal(bal.SoftCurrencyAmount, 500);
-    assert.equal(bal.HardCurrencyAmount, 50);
+    assert.equal(bal.SoftCurrencyAmount, 100000);
+    assert.equal(bal.HardCurrencyAmount, 100000);
 
     // Follow & mutual follow -> friends
     const follow12 = await fetch(`${ctx.baseUrl}/api/group/2/follower`, {
@@ -270,7 +270,67 @@ describe('Characters, Outfits, Levels, and Assets CRUD', () => {
       headers: { authorization: `Bearer ${token1}` }
     });
     assert.equal(rewardRes.status, 200);
-    assert.equal((await rewardRes.json()).SoftCurrency, 100);
+    assert.equal((await rewardRes.json()).SoftCurrency, 1000);
+  });
+
+  test('Full FriendFactory catalog & free Coins/Gems/Season Pass/Deals endpoints', async () => {
+    const meta = await (await authedGet(ctx.baseUrl, token1, '/api/start-pack/metadata')).json();
+    assert.equal(meta.WardrobeCategories.length, 13);
+    assert.ok(meta.GlobalUmaBundles.length >= 100);
+
+    const defaults = await (await authedGet(ctx.baseUrl, token1, '/api/start-pack/default-user-assets')).json();
+    assert.ok(defaults.PurchasedAssetsData.Wardrobes.length >= 3000);
+    assert.ok(defaults.PurchasedAssetsData.BodyAnimations.length >= 1400);
+    assert.ok(defaults.PurchasedAssetsData.SetLocations.length >= 6);
+
+    // Filter wardrobes by category (Shoes = 3)
+    const shoes = await (
+      await fetch(`${ctx.baseUrl}/api/assets/wardrobe`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token1}` },
+        body: JSON.stringify({ WardrobeCategoryId: 3, Skip: 0, Take: 20 })
+      })
+    ).json();
+    assert.ok(shoes.length > 0);
+    assert.equal(shoes[0].AssetOffer.SoftCurrencyPrice, 0);
+    assert.equal(shoes[0].AssetOffer.IsPurchased, true);
+
+    // Free offers, Season Pass, Coins/Gems grants & Deals
+    const offers = await (await authedGet(ctx.baseUrl, token1, '/api/in-app-purchase/offers')).json();
+    assert.ok(offers.InAppProducts.some((p) => p.IsFree && p.ReferencePriceUsdCents === 0));
+
+    const season = await (await authedGet(ctx.baseUrl, token1, '/api/gamification/current-season')).json();
+    assert.equal(season.PremiumPrice, 0);
+    assert.equal(season.UserSeason.IsPremium, true);
+
+    const prem = await (
+      await fetch(`${ctx.baseUrl}/api/gamification/premium`, {
+        method: 'PUT',
+        headers: { authorization: `Bearer ${token1}` }
+      })
+    ).json();
+    assert.equal(prem.IsPremium, true);
+
+    const iapComplete = await (
+      await fetch(`${ctx.baseUrl}/api/in-app-purchase/complete`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token1}` },
+        body: JSON.stringify({ InAppProductOfferKey: 'frevers.gems.100k' })
+      })
+    ).json();
+    assert.equal(iapComplete.Ok, true);
+    assert.ok(iapComplete.UserBalance.HardCurrencyAmount >= 100000);
+
+    const deals = await (await authedGet(ctx.baseUrl, token1, '/api/deals')).json();
+    assert.ok(deals.length > 0);
+    assert.equal(deals[0].SoftCurrencyPrice, 0);
+    const dealBuy = await (
+      await fetch(`${ctx.baseUrl}/api/deals/${deals[0].AssetOfferId}`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token1}` }
+      })
+    ).json();
+    assert.equal(dealBuy.Ok, true);
   });
 });
 
@@ -303,40 +363,77 @@ describe('Local Storage, Video Feed, Crews, Chat, and Notifications', () => {
     assert.equal(downloadRes.status, 200);
     assert.deepEqual(Buffer.from(await downloadRes.arrayBuffer()), binaryPayload);
 
+    const preUpload = await (await authedGet(ctx.baseUrl, token1, '/api/File/PreUploadingUrl')).json();
+    assert.ok(preUpload.UploadUrl);
+
+    const transcodeInit = await (
+      await fetch(`${ctx.baseUrl}/transcoding/upload`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token1}` }
+      })
+    ).json();
+    assert.ok(transcodeInit.TranscodingId);
+
+    const transcodeDone = await (
+      await fetch(`${ctx.baseUrl}/transcoding/transcode`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token1}` },
+        body: JSON.stringify({ TranscodingId: transcodeInit.TranscodingId })
+      })
+    ).json();
+    assert.equal(transcodeDone.Ok, true);
+
     const initVideo = await (
       await fetch(`${ctx.baseUrl}/video/upload`, {
         method: 'POST',
         headers: { authorization: `Bearer ${token1}` }
       })
     ).json();
-    const completeVideo = await (
+    const videoId = await (
       await fetch(`${ctx.baseUrl}/video/upload/${initVideo.UploadId}`, {
         method: 'PUT',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${token1}` },
         body: JSON.stringify({ Description: 'Local Studio Clip #frever', DurationSec: 12 })
       })
     ).json();
+    assert.equal(typeof videoId, 'number');
+    assert.ok(videoId > 0);
+
+    const completeVideo = await (await authedGet(ctx.baseUrl, token1, `/video/${videoId}`)).json();
     assert.equal(completeVideo.Description, 'Local Studio Clip #frever');
 
+    const playerUrlText = await (await authedGet(ctx.baseUrl, token1, `/video/${videoId}/player-url`)).text();
+    assert.match(playerUrlText, /^http:\/\//);
+
+    const viewInfo = await (await authedGet(ctx.baseUrl, token1, `/video/${videoId}/view`)).json();
+    assert.equal(viewInfo.Id, videoId);
+    assert.ok(viewInfo.SharingUrl);
+
+    const shareRes = await fetch(`${ctx.baseUrl}/video/share/v-${videoId}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token2}` }
+    });
+    assert.equal(shareRes.status, 204);
+
     const trending = await (await authedGet(ctx.baseUrl, token2, '/video/trending')).json();
-    assert.ok(trending.some((v) => v.Id === completeVideo.Id));
+    assert.ok(trending.some((v) => v.Id === videoId));
 
     const liked = await (
-      await fetch(`${ctx.baseUrl}/video/${completeVideo.Id}/like`, {
+      await fetch(`${ctx.baseUrl}/video/${videoId}/like`, {
         method: 'POST',
         headers: { authorization: `Bearer ${token2}` }
       })
     ).json();
-    assert.equal(liked.Kpi.Likes, 1);
+    assert.equal(liked.KPI.Likes, 1);
     assert.equal(liked.LikedByCurrentUser, true);
 
-    const commentRes = await fetch(`${ctx.baseUrl}/video/${completeVideo.Id}/comment`, {
+    const commentRes = await fetch(`${ctx.baseUrl}/video/${videoId}/comment`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', authorization: `Bearer ${token2}` },
       body: JSON.stringify({ Text: 'Awesome clip!' })
     });
     assert.equal(commentRes.status, 200);
-    const comments = await (await authedGet(ctx.baseUrl, token1, `/video/${completeVideo.Id}/comment/root`)).json();
+    const comments = await (await authedGet(ctx.baseUrl, token1, `/video/${videoId}/comment/root`)).json();
     assert.equal(comments.length, 1);
     assert.equal(comments[0].Text, 'Awesome clip!');
 

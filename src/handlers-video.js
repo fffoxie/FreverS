@@ -110,11 +110,72 @@ export function getVideoPlayerUrl(ctx) {
   const row = ctx.db.prepare('SELECT * FROM videos WHERE id = ? AND is_deleted = 0').get(Number(ctx.params.videoId));
   if (!row) throw new HttpError(404, 'Video not found');
   const fileUrl = row.file_url || `${getPublicBaseUrl()}/media/video_${row.id}.mp4`;
-  return { body: { Url: fileUrl, RedirectUrl: fileUrl, SignedFileUrl: fileUrl } };
+  return {
+    status: 200,
+    rawBody: Buffer.from(fileUrl, 'utf8'),
+    contentType: 'text/plain; charset=utf-8'
+  };
+}
+
+export function getVideoViewInfo(ctx) {
+  authenticate(ctx, false);
+  const row = ctx.db.prepare('SELECT * FROM videos WHERE id = ? AND is_deleted = 0').get(Number(ctx.params.videoId));
+  if (!row) throw new HttpError(404, 'Video not found');
+  const fileUrl = row.file_url || `${getPublicBaseUrl()}/media/video_${row.id}.mp4`;
+  const thumbUrl = row.thumbnail_url || `${getPublicBaseUrl()}/media/thumb_${row.id}.jpg`;
+  return {
+    body: {
+      Id: Number(row.id),
+      GroupId: Number(row.group_id),
+      LevelId: row.level_id ? Number(row.level_id) : null,
+      RedirectUrl: `${getPublicBaseUrl()}/video/${row.id}/view`,
+      SharingUrl: `${getPublicBaseUrl()}/video/watch/v-${row.id}`,
+      PlayerUrl: fileUrl,
+      ThumbnailUrl: thumbUrl,
+      SingleFileVideoUrl: fileUrl,
+      SignedCookies: {}
+    }
+  };
+}
+
+export function getVideoSharingInfo(ctx) {
+  authenticate(ctx, false);
+  const row = ctx.db.prepare('SELECT * FROM videos WHERE id = ? AND is_deleted = 0').get(Number(ctx.params.videoId));
+  if (!row) throw new HttpError(404, 'Video not found');
+  const fileUrl = row.file_url || `${getPublicBaseUrl()}/media/video_${row.id}.mp4`;
+  const thumbUrl = row.thumbnail_url || `${getPublicBaseUrl()}/media/thumb_${row.id}.jpg`;
+  return {
+    body: {
+      VideoId: Number(row.id),
+      SharingUrl: `${getPublicBaseUrl()}/video/watch/v-${row.id}`,
+      SharedPlayerUrl: `${getPublicBaseUrl()}/video/${row.id}/player-url`,
+      PlayerUrl: fileUrl,
+      ThumbnailUrl: thumbUrl,
+      ViewsCount: Number(row.views_count || 0),
+      SharesCount: Number(row.shares_count || 0)
+    }
+  };
+}
+
+export function addVideoShare(ctx) {
+  authenticate(ctx, false);
+  const rawGuid = String(ctx.params.videoShortGuid || '');
+  const numericId = Number(rawGuid.replace(/^v-/i, ''));
+  if (Number.isFinite(numericId) && numericId > 0) {
+    ctx.db.prepare('UPDATE videos SET shares_count = shares_count + 1 WHERE id = ?').run(numericId);
+  }
+  return { status: 204 };
 }
 
 export function videoViewPage(ctx) {
-  const html = '<!doctype html><html><body><p>FreverS Local Video Player</p></body></html>';
+  const rawGuid = String(ctx.params?.videoShortGuid || ctx.params?.videoId || '');
+  const numericId = Number(rawGuid.replace(/^v-/i, ''));
+  const row = Number.isFinite(numericId) && numericId > 0
+    ? ctx.db.prepare('SELECT * FROM videos WHERE id = ? AND is_deleted = 0').get(numericId)
+    : null;
+  const videoSrc = row?.file_url || '';
+  const desc = row?.description || 'FreverS Local Video Player';
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>FreverS Video</title></head><body style="font-family:sans-serif;background:#111;color:#fff;padding:24px"><h1>FreverS Local Video Player</h1><p>${desc.replace(/[<>&]/g, '')}</p>${videoSrc ? `<video controls autoplay style="max-width:480px;width:100%" src="${videoSrc}"></video>` : '<p>Video ready on local server.</p>'}</body></html>`;
   return { status: 200, rawBody: Buffer.from(html, 'utf8'), contentType: 'text/html; charset=utf-8' };
 }
 
@@ -138,7 +199,7 @@ export function completeVideoUpload(ctx) {
   const duration = Number(body.DurationSec ?? body.Duration ?? body.duration ?? 5);
   const size = Number(body.Size ?? body.size ?? 0);
   const access = Number(body.Access ?? body.access ?? 0);
-  const isRemixable = body.IsRemixable === false ? 0 : 1;
+  const isRemixable = body.AllowRemix === false || body.IsRemixable === false ? 0 : 1;
   const description = String(body.Description ?? body.description ?? '');
   const hashtags = JSON.stringify(body.Hashtags ?? body.hashtags ?? []);
   const mentions = JSON.stringify(body.Mentions ?? body.mentions ?? []);
@@ -152,8 +213,39 @@ export function completeVideoUpload(ctx) {
     )
     .run(user.group_id, levelId, uploadId, duration, size, access, isRemixable, description, hashtags, mentions, taggedGroups, fileUrl);
 
-  const row = ctx.db.prepare('SELECT * FROM videos WHERE id = ?').get(Number(info.lastInsertRowid));
-  return { body: videoInfoDto(row, { db: ctx.db, viewerGroupId: Number(user.group_id) }) };
+  // VideoUploadController.CompleteUploadingVideo returns Ok(video.Id) (long)
+  return { body: Number(info.lastInsertRowid) };
+}
+
+// --- Transcoding Controller Compatibility ---
+
+export function initTranscodingUpload(ctx) {
+  const user = authenticate(ctx, true);
+  const transcodingId = randomUUID();
+  return {
+    body: {
+      TranscodingId: transcodingId,
+      TranscodingFileUploadUrl: `${getPublicBaseUrl()}/storage/upload/${transcodingId}`,
+      GroupId: Number(user.group_id)
+    }
+  };
+}
+
+export function completeTranscoding(ctx) {
+  authenticate(ctx, true);
+  const transcodingId = ctx.body?.TranscodingId ?? ctx.body?.transcodingId ?? ctx.url.searchParams.get('uploadId') ?? randomUUID();
+  return {
+    body: {
+      Ok: true,
+      TranscodingId: transcodingId,
+      ConvertedFileUrl: `${getPublicBaseUrl()}/storage/${encodeURIComponent(transcodingId)}`
+    }
+  };
+}
+
+export function checkTemplateNameHandler(ctx) {
+  authenticate(ctx, false);
+  return { body: { IsValid: true, Name: String(ctx.body?.Name ?? ctx.body?.name ?? '') } };
 }
 
 export function recordVideoViews(ctx) {

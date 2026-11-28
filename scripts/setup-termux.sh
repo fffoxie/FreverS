@@ -89,12 +89,12 @@ npm run --silent test:record || {
   echo "[setup] WARNING: Test run failed during setup."
 }
 
-if [ ! -f analysis/Frever_4.0.5_APKPure.apk ]; then
-  echo "[setup] NOTE: analysis/Frever_4.0.5_APKPure.apk is missing."
-  echo "[setup]       Create PAPK will be unavailable until you place the original APK there."
+if [ ! -f analysis/Frever_4.0.5_APKPure.apk ] && [ ! -f data/Frever_4.0.5_APKPure.apk ]; then
+  echo "[setup] NOTE: Original APK (Frever_4.0.5_APKPure.apk) is not in analysis/ or data/ yet."
+  echo "[setup]       Place it there before running Create PAPK."
 fi
 
-PORT="${FREVERS_PORT:-${PORT:-8080}}"
+PORT="${FREVERS_PORT:-${PORT:-3000}}"
 echo
 echo "[setup] Setup complete successfully!"
 echo "[setup] Next commands to run:"

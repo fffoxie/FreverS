@@ -26,7 +26,7 @@ export const config = {
   logFile: process.env.FREVERS_LOG_FILE || path.join(rootDir, 'data', 'logs', 'server.log'),
   logRequests: process.env.FREVERS_LOG_REQUESTS !== '0',
   logUnknownBodyPreview: intEnv('FREVERS_LOG_BODY_PREVIEW', 512),
-  maxBodyBytes: intEnv('FREVERS_MAX_BODY_BYTES', 2 * 1024 * 1024),
+  maxBodyBytes: intEnv('FREVERS_MAX_BODY_BYTES', 100 * 1024 * 1024),
   accessTokenTtlSeconds: intEnv('FREVERS_ACCESS_TOKEN_TTL', 3600),
   refreshTokenTtlSeconds: intEnv('FREVERS_REFRESH_TOKEN_TTL', 60 * 60 * 24 * 30),
   // The client build analysed is 4.0.5 (versionCode 409).
