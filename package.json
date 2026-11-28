@@ -8,6 +8,9 @@
     "node": ">=22.13.0"
   },
   "scripts": {
+    "dev": "node src/server.js",
+    "build": "for f in src/*.js; do node --check \"$f\" || exit 1; done",
+    "lint": "for f in src/*.js; do node --check \"$f\" || exit 1; done",
     "start": "node src/server.js",
     "test": "node --test test/*.test.js",
     "test:record": "node scripts/run-tests.mjs",
@@ -15,5 +18,7 @@
     "smoke": "node scripts/smoke.js",
     "seed": "node src/seed.js"
   },
-  "dependencies": {}
+  "dependencies": {
+    "protobufjs": "^8.8.1"
+  }
 }

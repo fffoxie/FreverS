@@ -302,12 +302,12 @@ function switchTab(tabId) {
 function copyLanUrl() {
   if (currentLanIp) {
     navigator.clipboard.writeText(currentLanIp).then(() => {
-      alert('Copied to clipboard: ' + currentLanIp);
+      $('update-msg').textContent = 'Copied to clipboard: ' + currentLanIp;
     }).catch(() => {
-      alert('LAN URL: ' + currentLanIp);
+      $('update-msg').textContent = 'LAN URL: ' + currentLanIp;
     });
   } else {
-    alert('LAN IP not detected.');
+    $('update-msg').textContent = 'LAN IP not detected.';
   }
 }
 

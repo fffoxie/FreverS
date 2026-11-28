@@ -70,8 +70,16 @@ function parseMultipart(buffer, boundary) {
 export async function parseRequestBody(req) {
   const contentType = (req.headers['content-type'] || '').toLowerCase();
   const raw = await readBody(req);
+  if (raw.length === 0) return { raw, text: '', body: {}, contentType };
+  if (
+    contentType.includes('application/octet-stream') ||
+    contentType.startsWith('image/') ||
+    contentType.startsWith('video/') ||
+    contentType.startsWith('audio/')
+  ) {
+    return { raw, text: '', body: {}, contentType };
+  }
   const text = raw.toString('utf8');
-  if (raw.length === 0) return { raw, text, body: {}, contentType };
   if (contentType.includes('application/json')) {
     try {
       return { raw, text, body: JSON.parse(text), contentType };
@@ -147,7 +155,7 @@ export function logCapturedRequest({ method, path: reqPath, headers, body }) {
 
 export function logUnknown({ method, path: reqPath, bodySize, contentType, preview, raw, headers }) {
   emit(
-    `[unknown-route] method=${method} path=${path} bodySize=${bodySize} contentType=${contentType || '-'}` +
+    `[unknown-route] method=${method} path=${reqPath} bodySize=${bodySize} contentType=${contentType || '-'}` +
       (preview ? ` body=${JSON.stringify(preview)}` : '')
   );
   if (process.env.FREVERS_CAPTURE === '1' || config.captureMode) {

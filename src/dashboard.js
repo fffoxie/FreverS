@@ -113,7 +113,7 @@ function send(res, status, type, body, headers = {}) {
 
 /** Returns { status, bytes } when the request belongs to the dashboard, otherwise null. */
 export async function handleDashboard({ req, res, method, path: p, db, body = {} }) {
-  if (p === '/dashboard' || p === '/dashboard/') {
+  if (p === '/' || p === '/dashboard' || p === '/dashboard/') {
     if (method !== 'GET') return { status: 405, bytes: send(res, 405, 'text/plain', 'method not allowed') };
     return { status: 200, bytes: send(res, 200, 'text/html; charset=utf-8', renderPage()) };
   }

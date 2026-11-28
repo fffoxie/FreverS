@@ -1,14 +1,12 @@
 import http from 'node:http';
-import fs from 'node:fs';
-import nodePath from 'node:path';
-import { createHash } from 'node:crypto';
+import path from 'node:path';
 import { config as globalConfig } from './config.js';
 import { openDatabase, seedAccounts } from './db.js';
 import { matchEndpoint, normalizePath } from './endpoints.js';
 import { setPublicBaseUrl } from './models.js';
 import { handleDashboard } from './dashboard.js';
 import { serveAsset } from './assets.js';
-import { HttpError, parseRequestBody, sendJson, logRequest, logUnknown } from './http.js';
+import { HttpError, parseRequestBody, sendJson, logRequest, logUnknown, logCapturedRequest } from './http.js';
 
 function errorPayload(error) {
   if (error instanceof HttpError) {
@@ -27,6 +25,40 @@ function errorPayload(error) {
   };
 }
 
+function sendEndpointResult(res, result) {
+  const status = result.status || 200;
+  if (result.rawBody !== undefined) {
+    const body = Buffer.isBuffer(result.rawBody) ? result.rawBody : Buffer.from(String(result.rawBody));
+    res.writeHead(status, {
+      'content-type': result.contentType || 'application/octet-stream',
+      'content-length': body.length,
+      'cache-control': 'no-store',
+      ...(result.headers || {})
+    });
+    res.end(body);
+    return { status, bytes: body.length };
+  }
+  if (status === 204) {
+    res.writeHead(204, {
+      'content-length': '0',
+      'cache-control': 'no-store',
+      ...(result.headers || {})
+    });
+    res.end();
+    return { status: 204, bytes: 0 };
+  }
+  const payload = result.body;
+  const body = Buffer.from(payload === undefined || payload === null ? '' : JSON.stringify(payload));
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': body.length,
+    'cache-control': 'no-store',
+    ...(result.headers || {})
+  });
+  res.end(body);
+  return { status, bytes: body.length };
+}
+
 export function createApp({ dbPath = globalConfig.dbPath, seed = globalConfig.seed } = {}) {
   const db = openDatabase(dbPath);
   const seedResult = seedAccounts(db, seed);
@@ -35,6 +67,7 @@ export function createApp({ dbPath = globalConfig.dbPath, seed = globalConfig.se
   const dataDir = path.dirname(path.resolve(dbPath));
   const assetRoot = path.join(dataDir, 'assets');
   const mediaRoot = path.join(dataDir, 'videos');
+  const storageRoot = path.join(dataDir, 'storage');
 
   const server = http.createServer(async (req, res) => {
     const started = process.hrtime.bigint();
@@ -75,68 +108,22 @@ export function createApp({ dbPath = globalConfig.dbPath, seed = globalConfig.se
             text: parsed.text,
             raw: parsed.raw,
             db,
+            assetRoot,
+            storageRoot,
             params: match.params,
             logNote: ''
           };
           const result = await match.endpoint.handler(ctx);
           if (!result) throw new Error(`Handler for ${match.endpoint.id} returned no result`);
-          const payload = result.body;
-          const body = Buffer.from(payload === undefined || payload === null ? '' : JSON.stringify(payload));
-          status = result.status || 200;
-          res.writeHead(status, {
-            'content-type': 'application/json; charset=utf-8',
-            'content-length': body.length,
-            'cache-control': 'no-store',
-            ...(result.headers || {})
-          });
-          res.end(body);
-          bytes = body.length;
+          const sent = sendEndpointResult(res, result);
+          status = sent.status;
+          bytes = sent.bytes;
           note = ctx.logNote || '';
         } else {
-          const rootDir = nodePath.dirname(globalConfig.dbPath);
-          const relPath = reqPath.startsWith('/assets/') ? reqPath.slice(8) : reqPath.slice(7);
-          const safeBase = reqPath.startsWith('/assets/') ? nodePath.join(rootDir, 'assets') : nodePath.join(rootDir, 'videos');
-          const targetPath = nodePath.resolve(safeBase, relPath);
-          if (!targetPath.startsWith(safeBase) || !fs.existsSync(targetPath) || fs.statSync(targetPath).isDirectory()) {
-            sendJson(res, 404, { error: 'not_found', error_description: 'Asset not found' });
-            status = 404;
-          } else {
-            const stat = fs.statSync(targetPath);
-            const content = fs.readFileSync(targetPath);
-            const etag = `"${createHash('md5').update(content).digest('hex')}"`;
-            if (req.headers['if-none-match'] === etag) {
-              res.writeHead(304, { ETag: etag });
-              res.end();
-              status = 304;
-            } else {
-              const range = req.headers.range;
-              if (range) {
-                const parts = range.replace(/bytes=/, '').split('-');
-                const start = parseInt(parts[0], 10);
-                const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
-                const chunksize = end - start + 1;
-                res.writeHead(206, {
-                  'Content-Range': `bytes ${start}-${end}/${stat.size}`,
-                  'Accept-Ranges': 'bytes',
-                  'Content-Length': chunksize,
-                  'Content-Type': 'application/octet-stream',
-                  ETag: etag
-                });
-                res.end(content.subarray(start, end + 1));
-                status = 206;
-                bytes = chunksize;
-              } else {
-                res.writeHead(200, {
-                  'Content-Length': stat.size,
-                  'Content-Type': 'application/octet-stream',
-                  'Accept-Ranges': 'bytes',
-                  ETag: etag
-                });
-                res.end(content);
-                status = 200;
-                bytes = stat.size;
-              }
-            }
+          const asset = serveAsset(req, res, { requestPath: reqPath, assetRoot, mediaRoot });
+          if (asset) {
+            status = asset.status;
+            bytes = asset.bytes;
             note = 'asset';
           }
         }
@@ -203,22 +190,16 @@ export function createApp({ dbPath = globalConfig.dbPath, seed = globalConfig.se
               text: parsed.text,
               raw: parsed.raw,
               db,
+              assetRoot,
+              storageRoot,
               params: match.params,
               logNote: ''
             };
             const result = await match.endpoint.handler(ctx);
             if (!result) throw new Error(`Handler for ${match.endpoint.id} returned no result`);
-            const payload = result.body;
-            const body = Buffer.from(payload === undefined || payload === null ? '' : JSON.stringify(payload));
-            status = result.status || 200;
-            res.writeHead(status, {
-              'content-type': 'application/json; charset=utf-8',
-              'content-length': body.length,
-              'cache-control': 'no-store',
-              ...(result.headers || {})
-            });
-            res.end(body);
-            bytes = body.length;
+            const sent = sendEndpointResult(res, result);
+            status = sent.status;
+            bytes = sent.bytes;
             note = ctx.logNote || '';
           }
         }

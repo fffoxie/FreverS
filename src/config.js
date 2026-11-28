@@ -13,7 +13,7 @@ function intEnv(name, fallback) {
   return value;
 }
 
-const port = intEnv('FREVERS_PORT', intEnv('PORT', 8080));
+const port = intEnv('FREVERS_PORT', intEnv('PORT', 3000));
 const host = process.env.FREVERS_HOST || '0.0.0.0';
 const publicBaseUrl = (process.env.FREVERS_PUBLIC_BASE_URL || `http://127.0.0.1:${port}`).replace(/\/+$/, '');
 
