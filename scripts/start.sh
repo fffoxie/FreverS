@@ -13,6 +13,12 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
+if ! NODE_ERR="$(node -v 2>&1 >/dev/null)"; then
+  echo "[start] ERROR: node failed to execute: $NODE_ERR" >&2
+  echo "[start] FIX: Run 'pkg update -y && pkg upgrade -y && pkg install -y libc++ nodejs'" >&2
+  exit 1
+fi
+
 PORT="${FREVERS_PORT:-${PORT:-3000}}"
 export FREVERS_PORT="$PORT"
 HOST="${FREVERS_HOST:-0.0.0.0}"

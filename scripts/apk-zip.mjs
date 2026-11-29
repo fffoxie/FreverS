@@ -199,6 +199,66 @@ export function inspectApkZip(filePath) {
   }
 }
 
+/**
+ * Return all ZIP entry names from an APK/JAR/ZIP archive after validating its PK header.
+ */
+export function listZipEntryNames(filePath) {
+  const stat = fs.statSync(filePath);
+  if (stat.size < 22) throw new Error('File is too small to be a valid ZIP/JAR/APK');
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const magic = Buffer.allocUnsafe(4);
+    readExactly(fd, magic, 0, 4, 0);
+    if (magic.readUInt32LE(0) !== 0x04034b50 && magic.readUInt32LE(0) !== 0x06054b50) {
+      throw new Error('Not a valid ZIP/JAR/APK file (missing PK header)');
+    }
+    const { entries } = readZipEntries(fd, stat.size);
+    return entries.map((e) => e.name);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+/**
+ * Extract the first matching ZIP entry from an APK/JAR/ZIP using Node built-in zlib.
+ * Returns `{ name, buffer }` or `null` if no entry matched.
+ */
+export function extractZipEntry(filePath, matcher, destPath = null) {
+  const stat = fs.statSync(filePath);
+  if (stat.size < 22) return null;
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const magic = Buffer.allocUnsafe(4);
+    readExactly(fd, magic, 0, 4, 0);
+    if (magic.readUInt32LE(0) !== 0x04034b50 && magic.readUInt32LE(0) !== 0x06054b50) {
+      return null;
+    }
+    const { entries } = readZipEntries(fd, stat.size);
+    const matchFn = typeof matcher === 'function' ? matcher : (name) => name === matcher;
+    const entry = entries.find((e) => matchFn(e.name));
+    if (!entry) return null;
+
+    const raw = entry.compSize > 0 ? Buffer.allocUnsafe(entry.compSize) : Buffer.alloc(0);
+    if (entry.compSize > 0) {
+      readExactly(fd, raw, 0, entry.compSize, entry.dataOffset);
+    }
+    let outBuf;
+    if (entry.method === 0) {
+      outBuf = raw;
+    } else if (entry.method === 8) {
+      outBuf = zlib.inflateRawSync(raw);
+    } else {
+      throw new Error(`Unsupported ZIP compression method ${entry.method} for ${entry.name}`);
+    }
+    if (destPath) {
+      fs.writeFileSync(destPath, outBuf);
+    }
+    return { name: entry.name, buffer: outBuf };
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function stripAlignmentExtra(extra) {
   if (!extra || extra.length === 0) return Buffer.alloc(0);
   // If extra consists strictly of valid sub-fields, drop old zipalign pad record (0xD935) or trailing zeros

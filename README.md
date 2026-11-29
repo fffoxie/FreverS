@@ -12,8 +12,8 @@ Once installed on Termux (or Linux/PC), you can log in, create & customize chara
 Install Termux from **F-Droid** (the Google Play version is outdated and unsupported). Run these once in Termux:
 
 ```bash
-# 1. Update packages & install runtime tools (incl. adb via android-tools & d8 for standalone Dashboard APK)
-pkg update -y && pkg install -y git nodejs openjdk-21 apktool apksigner d8 python zip unzip curl android-tools
+# 1. Update & upgrade Termux packages (upgrading prevents curl/openssl/libc++ shared-library errors)
+pkg update -y && pkg upgrade -y && pkg install -y openssl libcurl ca-certificates libc++ git nodejs openjdk-21 apktool apksigner d8 python zip unzip curl android-tools
 
 # 2. Grant shared storage access (tap Allow on the Android prompt)
 termux-setup-storage
@@ -23,11 +23,11 @@ cd ~
 git clone https://github.com/fffoxie/FreverS.git
 cd FreverS
 
-# 4. Run automated setup (verifies Node >= 22.13, installs npm deps, creates & seeds SQLite DB)
+# 4. Run automated setup (verifies Node >= 22.13, checks Android framework, installs npm deps, seeds DB)
 bash scripts/setup-termux.sh
 ```
 
-`setup-termux.sh` installs `adb` (android-tools) so you can build and install both the **FreverS Dashboard APK** (`output/FreverS-Dashboard.apk`) and the patched **Frever PAPK** (`output/Frever_4.0.5_FreverS.apk`) straight from Termux.
+`setup-termux.sh` installs `adb` (android-tools) and registers `/system/framework/framework-res.apk` with `apktool` when available so you can build and install both the **FreverS Dashboard APK** (`output/FreverS-Dashboard.apk`) and the patched **Frever PAPK** (`output/Frever_4.0.5_FreverS.apk`) straight from Termux.
 
 ## 2. Start the Server, Standalone Dashboard APK & Patched Frever APK
 
@@ -42,6 +42,10 @@ The server runs in the same Termux session. Leave it running while you play — 
 
 ```bash
 # 2. Build & install the standalone FreverS Dashboard APK (replaces Termux browser dashboard)
+#    On Termux, if no Android framework is cached yet:
+#      apktool if /system/framework/framework-res.apk
+#    Or supply an SDK android.jar:
+#      export FREVERS_ANDROID_JAR=/path/to/android.jar
 node scripts/build-dashboard-apk.mjs
 bash scripts/install-dashboard.sh
 
@@ -137,6 +141,9 @@ Open `http://127.0.0.1:3000/dashboard` in your browser. If connecting from a pho
 | Run automated tests | `npm test` |
 | Pull latest updates & restart | `bash scripts/update.sh` |
 | Verify no secrets/APKs in git | `bash scripts/check-no-secrets.sh` |
+| `CANNOT LINK EXECUTABLE "curl"` (OpenSSL / `libcurl` error in Termux) | Partial Termux upgrade broke TLS libs. Run `pkg update -y && pkg upgrade -y && pkg install -y openssl libcurl ca-certificates curl git` (if `pkg` itself fails with curl, use `apt update && apt full-upgrade -y && apt install -y openssl libcurl ca-certificates curl git`). |
+| `CANNOT LINK EXECUTABLE "node": cannot locate symbol "_ZNSt6__ndk113__hash_memoryEPKvm"` | Termux `libc++` runtime is older than the installed `nodejs` package. Run `pkg update -y && pkg upgrade -y && pkg install -y libc++ nodejs`. |
+| `missing Android framework (1.apk, framework-res.apk, or android.jar)` building Dashboard APK | Termux's `apktool` 3.x does not auto-install a framework. Run `apktool if /system/framework/framework-res.apk` (caches `~/.local/share/apktool/framework/1.apk`), or set `export FREVERS_ANDROID_JAR=/system/framework/framework-res.apk` (or path to an Android SDK `android.jar`). |
 | Port 3000 (or 8080) already in use | `pkill -f "node.*src/server.js" 2>/dev/null; bash scripts/start.sh` |
 | Use port 8080 instead of 3000 | `FREVERS_PORT=8080 bash scripts/start.sh` |
 | Server stops when screen turns off | Run `termux-wake-lock` and disable Android battery optimization for Termux |
