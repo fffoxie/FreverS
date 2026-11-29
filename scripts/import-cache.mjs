@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { normalizeDevicePath } from './papk.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -26,7 +27,8 @@ export function isUnityFsBundle(buffer) {
   return buffer.subarray(0, 7).toString('ascii') === 'UnityFS';
 }
 
-export function importCacheFolder(targetDir) {
+export function importCacheFolder(rawTargetDir) {
+  const targetDir = normalizeDevicePath(rawTargetDir);
   ensureCacheDirectories();
   if (!fs.existsSync(targetDir)) {
     throw new Error(`Target cache directory does not exist: ${targetDir}`);

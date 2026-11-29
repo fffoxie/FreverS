@@ -14,12 +14,21 @@ import {
   setActiveAccountId
 } from './db.js';
 import { issueSessionTokens } from './handlers-auth.js';
+import { findApkCandidates, findGitignoredApks, normalizeDevicePath } from '../scripts/papk.mjs';
+import { readDashboardApkStatus } from '../scripts/build-dashboard-apk.mjs';
 
 const root = config.rootDir;
 const statusFile = path.join(root, 'data', 'papk-status.json');
+const dashboardStatusFile = path.join(root, 'data', 'dashboard-apk-status.json');
 const testStatusFile = path.join(root, 'data', 'test-status.json');
 const outDir = path.join(root, 'output');
 const startedAt = new Date().toISOString();
+
+const CORS_HEADERS = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET, POST, DELETE, OPTIONS',
+  'access-control-allow-headers': 'Content-Type, Authorization'
+};
 
 function readJson(file, fallback) {
   try {
@@ -99,8 +108,12 @@ export function buildState(db) {
     }));
   const tests = readJson(testStatusFile, null);
   const papk = readJson(statusFile, { state: 'never-run', steps: [] });
+  const dashboardApk = readDashboardApkStatus(dashboardStatusFile);
   const ips = lanAddresses();
   const download = papk.state === 'ok' && papk.output && fs.existsSync(path.join(outDir, papk.output));
+  const dashboardDownload = fs.existsSync(path.join(outDir, 'FreverS-Dashboard.apk'));
+  const candidates = findApkCandidates();
+  const gitignoredCandidates = findGitignoredApks();
   let capturedCount = 0;
   try {
     const captureDir = path.join(root, 'data', 'capture');
@@ -127,14 +140,25 @@ export function buildState(db) {
     activeAccountId,
     accounts,
     coverage: readCoverage(),
-    papk: { ...papk, defaultUrl: `http://${ips[0] || '127.0.0.1'}:${config.port}/`, download: download ? `/dashboard/download/${papk.output}` : null },
+    papk: {
+      ...papk,
+      defaultUrl: `http://${ips[0] || '127.0.0.1'}:${config.port}/`,
+      download: download ? `/dashboard/download/${papk.output}` : null,
+      candidates,
+      gitignoredCandidates,
+      gitignoreDirs: ['apks/', 'analysis/', 'data/', './']
+    },
+    dashboardApk: {
+      ...dashboardApk,
+      download: dashboardDownload ? '/dashboard/download/FreverS-Dashboard.apk' : null
+    },
     lan: ips
   };
 }
 
 function send(res, status, type, body, headers = {}) {
   const buf = Buffer.isBuffer(body) ? body : Buffer.from(body);
-  res.writeHead(status, { 'content-type': type, 'content-length': buf.length, 'cache-control': 'no-store', ...headers });
+  res.writeHead(status, { 'content-type': type, 'content-length': buf.length, 'cache-control': 'no-store', ...CORS_HEADERS, ...headers });
   res.end(buf);
   return buf.length;
 }
@@ -146,6 +170,11 @@ function isLocalNetwork(req) {
 
 /** Returns { status, bytes } when the request belongs to the dashboard, otherwise null. */
 export async function handleDashboard({ req, res, method, path: p, db, body = {} }) {
+  if (p.startsWith('/dashboard') && method === 'OPTIONS') {
+    res.writeHead(204, { 'content-length': '0', 'cache-control': 'no-store', ...CORS_HEADERS });
+    res.end();
+    return { status: 204, bytes: 0 };
+  }
   if (p === '/' || p === '/dashboard' || p === '/dashboard/') {
     if (method !== 'GET') return { status: 405, bytes: send(res, 405, 'text/plain', 'method not allowed') };
     return { status: 200, bytes: send(res, 200, 'text/html; charset=utf-8', renderPage()) };
@@ -243,6 +272,21 @@ export async function handleDashboard({ req, res, method, path: p, db, body = {}
       bytes: send(res, 200, 'application/json', JSON.stringify({ deleted: true, activeAccountId: getActiveAccountId(db) }))
     };
   }
+  if (p === '/dashboard/api/papk/candidates' && method === 'GET') {
+    return {
+      status: 200,
+      bytes: send(
+        res,
+        200,
+        'application/json',
+        JSON.stringify({
+          candidates: findApkCandidates(),
+          gitignoredCandidates: findGitignoredApks(),
+          gitignoreDirs: ['apks/', 'analysis/', 'data/', './']
+        })
+      )
+    };
+  }
   if (p === '/dashboard/api/papk' && method === 'POST') {
     // Building an APK is a local action: only loopback / LAN clients may trigger it.
     if (!isLocalNetwork(req)) {
@@ -253,10 +297,24 @@ export async function handleDashboard({ req, res, method, path: p, db, body = {}
     if (running) return { status: 409, bytes: send(res, 409, 'application/json', JSON.stringify({ error: 'already running' })) };
     // The body was already parsed by the server before routing.
     const url = body && typeof body === 'object' ? String(body.url || '') : '';
-    const apkPath = body && typeof body === 'object' ? String(body.apkPath || '') : '';
+    const rawApkPath = body && typeof body === 'object' ? String(body.apkPath || '') : '';
+    const apkPath = rawApkPath ? normalizeDevicePath(rawApkPath) : '';
+    const useGitignore = Boolean(body && typeof body === 'object' && body.useGitignore);
     const args = [path.join(root, 'scripts', 'papk.mjs')];
     if (url) args.push('--url', url);
     if (apkPath) args.push('--apk', apkPath);
+    if (useGitignore) args.push('--gitignore');
+    spawn(process.execPath, args, { cwd: root, detached: true, stdio: 'ignore' }).unref();
+    return { status: 202, bytes: send(res, 202, 'application/json', JSON.stringify({ started: true })) };
+  }
+  if (p === '/dashboard/api/dashboard-apk' && method === 'POST') {
+    if (!isLocalNetwork(req)) {
+      return { status: 403, bytes: send(res, 403, 'application/json', JSON.stringify({ error: 'local network only' })) };
+    }
+    const current = readDashboardApkStatus(dashboardStatusFile);
+    const running = current.state === 'running' && Date.now() - Date.parse(current.startedAt) < 15 * 60 * 1000;
+    if (running) return { status: 409, bytes: send(res, 409, 'application/json', JSON.stringify({ error: 'already running' })) };
+    const args = [path.join(root, 'scripts', 'build-dashboard-apk.mjs')];
     spawn(process.execPath, args, { cwd: root, detached: true, stdio: 'ignore' }).unref();
     return { status: 202, bytes: send(res, 202, 'application/json', JSON.stringify({ started: true })) };
   }
@@ -271,7 +329,8 @@ export async function handleDashboard({ req, res, method, path: p, db, body = {}
     if (!isLocalNetwork(req)) {
       return { status: 403, bytes: send(res, 403, 'application/json', JSON.stringify({ error: 'local network only' })) };
     }
-    const targetFolder = body && typeof body === 'object' ? String(body.folder || '') : '';
+    const rawFolder = body && typeof body === 'object' ? String(body.folder || '') : '';
+    const targetFolder = normalizeDevicePath(rawFolder);
     if (!targetFolder || !fs.existsSync(targetFolder)) {
       return { status: 400, bytes: send(res, 400, 'application/json', JSON.stringify({ error: 'invalid or missing folder path' })) };
     }
@@ -288,7 +347,8 @@ export async function handleDashboard({ req, res, method, path: p, db, body = {}
       'content-type': 'application/vnd.android.package-archive',
       'content-length': stat.size,
       'cache-control': 'no-store',
-      'content-disposition': `attachment; filename="${download[1]}"`
+      'content-disposition': `attachment; filename="${download[1]}"`,
+      ...CORS_HEADERS
     });
     await new Promise((resolve, reject) => {
       const stream = fs.createReadStream(file);

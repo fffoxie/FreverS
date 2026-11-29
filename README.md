@@ -12,8 +12,8 @@ Once installed on Termux (or Linux/PC), you can log in, create & customize chara
 Install Termux from **F-Droid** (the Google Play version is outdated and unsupported). Run these once in Termux:
 
 ```bash
-# 1. Update packages & install runtime tools (incl. adb via android-tools)
-pkg update -y && pkg install -y git nodejs openjdk-21 apktool apksigner python zip unzip curl android-tools
+# 1. Update packages & install runtime tools (incl. adb via android-tools & d8 for standalone Dashboard APK)
+pkg update -y && pkg install -y git nodejs openjdk-21 apktool apksigner d8 python zip unzip curl android-tools
 
 # 2. Grant shared storage access (tap Allow on the Android prompt)
 termux-setup-storage
@@ -27,9 +27,9 @@ cd FreverS
 bash scripts/setup-termux.sh
 ```
 
-`setup-termux.sh` installs `adb` (android-tools) so you can install and launch the APK straight from Termux — no browser or dashboard download needed.
+`setup-termux.sh` installs `adb` (android-tools) so you can build and install both the **FreverS Dashboard APK** (`output/FreverS-Dashboard.apk`) and the patched **Frever PAPK** (`output/Frever_4.0.5_FreverS.apk`) straight from Termux.
 
-## 2. Start the Server, Build & Install the APK
+## 2. Start the Server, Standalone Dashboard APK & Patched Frever APK
 
 Keep Termux running in the background (`scripts/start.sh` automatically acquires `termux-wake-lock`).
 
@@ -38,17 +38,21 @@ Keep Termux running in the background (`scripts/start.sh` automatically acquires
 bash scripts/start.sh
 ```
 
-The server runs in the same Termux session. Leave it running while you play — the app talks to `http://127.0.0.1:3000/`.
+The server runs in the same Termux session. Leave it running while you play — the game and standalone Dashboard APK connect to `http://127.0.0.1:3000` (or your LAN IP).
 
 ```bash
-# 2. Place a clean copy of Frever 4.0.5 (Frever_4.0.5_APKPure.apk) into analysis/ or data/
-#    (or leave it in your Android Download/ folder for auto-detection)
-cp ~/storage/downloads/Frever_4.0.5_APKPure.apk ~/FreverS/analysis/Frever_4.0.5_APKPure.apk
+# 2. Build & install the standalone FreverS Dashboard APK (replaces Termux browser dashboard)
+node scripts/build-dashboard-apk.mjs
+bash scripts/install-dashboard.sh
 
-# 3. Generate the patched APK (PAPK)
-node scripts/papk.mjs --url http://127.0.0.1:3000/
+# 3. Place Frever_4.0.5_APKPure.apk into gitignored apks/ or analysis/
+#    (no need to install the APKPure APK! Or leave it in /storage/emulated/0/Download/ for auto-detection)
+cp /storage/emulated/0/Download/Frever_4.0.5_APKPure.apk ~/FreverS/apks/Frever_4.0.5_APKPure.apk
 
-# 4. Install & launch via adb — app appears on your home screen
+# 4. Generate the patched Frever APK (PAPK) with the custom FreverS icon
+node scripts/papk.mjs --gitignore --url http://127.0.0.1:3000/
+
+# 5. Install & launch via adb — app appears on your home screen
 bash scripts/install-termux.sh
 ```
 
@@ -75,7 +79,7 @@ FreverS starts completely clean with **zero hardcoded accounts** (no `fffoxie` o
 
 * **Create Unlimited Accounts & Alts:**
   * Sign up directly inside the Frever app (`POST /Account/Register` or `RegisterTemporaryAccount`).
-  * Or open the Browser Dashboard (`http://127.0.0.1:3000/dashboard`) -> **Accounts** tab to create custom accounts or one-click `+ Quick Alt` accounts (`alt_1`, `alt_2`, ...).
+  * Or open the standalone **FreverS Dashboard APK** (`FreverS-Dashboard.apk`, or fallback `http://127.0.0.1:3000/dashboard`) -> **Accounts** tab to create custom accounts or one-click `+ Quick Alt` accounts (`alt_1`, `alt_2`, ...).
 * **Easy Account Switching:**
   * Click **Switch** next to any account in Dashboard -> **Accounts** to switch your active Admin account with one click.
   * Or via API: `POST /Account/Switch` with `{ "username": "alt_1" }` (or `{ "userId": 2 }`) to receive fresh OAuth tokens for any account immediately.

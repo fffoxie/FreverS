@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { normalizeDevicePath } from './papk.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -20,7 +21,8 @@ export function ensureAssetStoreDirectories() {
   }
 }
 
-export function importAssetFile(sourcePath, { name, type = 'bundle', category = 'general', author = 'Unknown' } = {}) {
+export function importAssetFile(rawSourcePath, { name, type = 'bundle', category = 'general', author = 'Unknown' } = {}) {
+  const sourcePath = normalizeDevicePath(rawSourcePath);
   ensureAssetStoreDirectories();
   if (!fs.existsSync(sourcePath)) {
     throw new Error(`Source file does not exist: ${sourcePath}`);
@@ -166,7 +168,7 @@ if (isMain) {
   if (args.length === 0) {
     scanVendorRepos();
   } else {
-    const source = args[0];
+    const source = normalizeDevicePath(args[0]);
     if (fs.existsSync(source) && fs.statSync(source).isDirectory()) {
       const files = fs.readdirSync(source);
       for (const f of files) {

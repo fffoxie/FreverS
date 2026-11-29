@@ -4,7 +4,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { createPapk, readStatus, patchAndroidManifest, patchApktoolYml } from '../scripts/papk.mjs';
+import {
+  createPapk,
+  readStatus,
+  patchAndroidManifest,
+  patchApktoolYml,
+  normalizeDevicePath,
+  isAllowedPath,
+  findGitignoredApks,
+  patchAppIcon
+} from '../scripts/papk.mjs';
+import { addFileToApkZip } from '../scripts/apk-zip.mjs';
 import { alignApk, verifyApkAlignment } from '../scripts/zipalign.mjs';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'frevers-papk-'));
@@ -166,4 +176,89 @@ with zipfile.ZipFile(sys.argv[1], 'w') as z:
   assert.equal(s.state, 'failed');
   assert.equal(s.failedStep, 'locate-original-apk');
   assert.match(s.steps.find((x) => x.name === 'locate-original-apk').detail, /XAPK split bundle/);
+});
+
+test('normalizeDevicePath and isAllowedPath handle emulated/0 and storage paths', () => {
+  assert.equal(
+    normalizeDevicePath('emulated/0/Download/Frever_4.0.5_APKPure.apk'),
+    '/storage/emulated/0/Download/Frever_4.0.5_APKPure.apk'
+  );
+  assert.equal(
+    normalizeDevicePath('"/emulated/0/Download/Frever_4.0.5_APKPure.apk"'),
+    '/storage/emulated/0/Download/Frever_4.0.5_APKPure.apk'
+  );
+  assert.equal(
+    normalizeDevicePath('storage/emulated/0/Download/test.apk'),
+    '/storage/emulated/0/Download/test.apk'
+  );
+  assert.equal(
+    normalizeDevicePath('sdcard/Download/test.apk'),
+    '/sdcard/Download/test.apk'
+  );
+  assert.equal(isAllowedPath('emulated/0/Download/Frever_4.0.5_APKPure.apk'), true);
+  assert.equal(isAllowedPath('/storage/emulated/0/Download/Frever_4.0.5_APKPure.apk'), true);
+});
+
+test('findGitignoredApks finds APKPure APK and ignores output/dashboard APKs', () => {
+  const extra = path.join(dir, 'gitignored-apks');
+  fs.mkdirSync(extra, { recursive: true });
+  const orig = path.join(extra, 'Frever_4.0.5_APKPure.apk');
+  const outApk = path.join(extra, 'Frever_4.0.5_FreverS.apk');
+  const dashApk = path.join(extra, 'FreverS-Dashboard.apk');
+  fs.writeFileSync(orig, 'orig');
+  fs.writeFileSync(outApk, 'out');
+  fs.writeFileSync(dashApk, 'dash');
+
+  const found = findGitignoredApks({ extraDirs: [extra] });
+  assert.ok(found.includes(orig));
+  assert.ok(!found.includes(outApk));
+  assert.ok(!found.includes(dashApk));
+});
+
+test('patchAppIcon replaces decoded launcher icons across densities and strips adaptive XML', () => {
+  const decoded = path.join(dir, 'decoded-icon-test');
+  fs.mkdirSync(path.join(decoded, 'res', 'mipmap-xxxhdpi'), { recursive: true });
+  fs.mkdirSync(path.join(decoded, 'res', 'mipmap-xxhdpi'), { recursive: true });
+  fs.mkdirSync(path.join(decoded, 'res', 'mipmap-anydpi-v26'), { recursive: true });
+  fs.writeFileSync(
+    path.join(decoded, 'AndroidManifest.xml'),
+    '<manifest><application android:icon="@mipmap/app_icon" android:roundIcon="@mipmap/app_icon_round"></application></manifest>'
+  );
+  fs.writeFileSync(path.join(decoded, 'res', 'mipmap-xxxhdpi', 'app_icon.png'), 'old-png');
+  fs.writeFileSync(path.join(decoded, 'res', 'mipmap-xxhdpi', 'app_icon.webp'), 'old-webp');
+  fs.writeFileSync(path.join(decoded, 'res', 'mipmap-anydpi-v26', 'app_icon.xml'), '<adaptive-icon/>');
+
+  const res = patchAppIcon(decoded);
+  assert.equal(res.patched, true);
+  assert.equal(res.replaced, 2);
+  assert.equal(res.removedAdaptiveXml, 1);
+  assert.equal(fs.existsSync(path.join(decoded, 'res', 'mipmap-anydpi-v26', 'app_icon.xml')), false);
+  assert.equal(fs.existsSync(path.join(decoded, 'res', 'mipmap-xxhdpi', 'app_icon.webp')), false);
+  assert.equal(fs.existsSync(path.join(decoded, 'res', 'mipmap-xxhdpi', 'app_icon.png')), true);
+  const pngSig = fs.readFileSync(path.join(decoded, 'res', 'mipmap-xxxhdpi', 'app_icon.png')).subarray(0, 4);
+  assert.deepEqual(pngSig, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+});
+
+test('addFileToApkZip inserts classes.dex cleanly and passes alignApk + unzip -t', () => {
+  const baseApk = path.join(dir, 'base-res.apk');
+  const withDexApk = path.join(dir, 'with-dex.apk');
+  const alignedApk = path.join(dir, 'with-dex-aligned.apk');
+  execFileSync('python3', [
+    '-c',
+    `
+import zipfile, sys
+with zipfile.ZipFile(sys.argv[1], 'w') as z:
+    z.writestr('AndroidManifest.xml', b'manifest', compress_type=zipfile.ZIP_DEFLATED)
+    z.writestr('resources.arsc', b'ARSC' * 64, compress_type=zipfile.ZIP_STORED)
+`,
+    baseApk
+  ]);
+
+  addFileToApkZip(baseApk, withDexApk, 'classes.dex', Buffer.from('dex\n035\0test-dex'));
+  alignApk(withDexApk, alignedApk);
+  const verify = verifyApkAlignment(alignedApk);
+  assert.equal(verify.ok, true, verify.issues.join('; '));
+  const unzipOut = execFileSync('unzip', ['-t', alignedApk], { encoding: 'utf8' });
+  assert.match(unzipOut, /classes\.dex/);
+  assert.match(unzipOut, /No errors detected/);
 });

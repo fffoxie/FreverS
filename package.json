@@ -15,6 +15,7 @@
     "test": "node --test test/*.test.js",
     "test:record": "node scripts/run-tests.mjs",
     "papk": "node scripts/papk.mjs",
+    "build:dashboard-apk": "node scripts/build-dashboard-apk.mjs",
     "smoke": "node scripts/smoke.js",
     "seed": "node src/seed.js"
   },

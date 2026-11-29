@@ -128,25 +128,28 @@ else
 fi
 
 # Check 9: Original APK status (PAPK tool prerequisite, non-failing)
-echo -n "[check] Original APK status (analysis/ or data/ Frever_4.0.5_APKPure.apk): "
+echo -n "[check] Original APK status (gitignored apks/, analysis/, data/ or /storage/emulated/0/Download/): "
+APKS_APK="apks/Frever_4.0.5_APKPure.apk"
 TARGET_APK="analysis/Frever_4.0.5_APKPure.apk"
 DATA_APK="data/Frever_4.0.5_APKPure.apk"
-if [ -f "$TARGET_APK" ]; then
+if [ -f "$APKS_APK" ]; then
+  APK_SIZE="$(node -p 'require("fs").statSync("apks/Frever_4.0.5_APKPure.apk").size')"
+  echo "PRESENT ($APKS_APK, $APK_SIZE bytes)"
+elif [ -f "$TARGET_APK" ]; then
   APK_SIZE="$(node -p 'require("fs").statSync("analysis/Frever_4.0.5_APKPure.apk").size')"
   echo "PRESENT ($TARGET_APK, $APK_SIZE bytes)"
 elif [ -f "$DATA_APK" ]; then
   APK_SIZE="$(node -p 'require("fs").statSync("data/Frever_4.0.5_APKPure.apk").size')"
   echo "PRESENT ($DATA_APK, $APK_SIZE bytes)"
 else
-  echo "MISSING (Optional for server runtime, required for Create PAPK)"
   CANDIDATE="$(node -e 'import("./scripts/papk.mjs").then(m => { const c = m.findApkCandidates(); if (c[0]) console.log(c[0]); })' 2>/dev/null || true)"
   if [ -n "$CANDIDATE" ]; then
-    echo "  Found candidate: $CANDIDATE"
-    echo "  FIX: Run 'cp \"$CANDIDATE\" \"$TARGET_APK\"'"
+    echo "FOUND ($CANDIDATE)"
+    echo "  Optional copy to gitignored apks/: cp \"$CANDIDATE\" \"$APKS_APK\""
   else
-    echo "  FIX: Copy your Frever APK to $TARGET_APK (or $DATA_APK)"
-    echo "       Example: cp /storage/emulated/0/Download/<your-file>.apk $TARGET_APK"
-    echo "       Or:      cp ~/storage/downloads/<your-file>.apk $TARGET_APK"
+    echo "MISSING (Optional for server runtime, required for Create PAPK)"
+    echo "  FIX: Copy your Frever APKPure APK to gitignored $APKS_APK (no install needed)"
+    echo "       Example: cp /storage/emulated/0/Download/Frever_4.0.5_APKPure.apk $APKS_APK"
   fi
 fi
 

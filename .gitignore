@@ -1,5 +1,7 @@
 # Local analysis artifacts (never committed)
 analysis/
+apks/
+apk/
 *.apk
 *.xapk
 *.apks
@@ -10,6 +12,11 @@ analysis/
 dump.cs
 script.json
 stringliteral.json
+
+# Dashboard APK intermediate build artifacts
+dashboard-app/build/
+dashboard-app/.gradle/
+dashboard-app/local.properties
 
 # Vendored raw cloned packs & tools
 vendor/

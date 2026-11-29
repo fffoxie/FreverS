@@ -53,25 +53,29 @@ bypasses certificate checks; it simply speaks HTTP on the port you choose.
 `data/logs/papk.log` and `data/papk-status.json` record every step; the first
 failure stops the run and **no APK is written to `output/`**.
 
-1. `locate-original-apk` — `analysis/Frever_4.0.5_APKPure.apk` must exist and its
-   MD5 must be `c53f40eb25c8738538981ac923871917`.
+1. `locate-original-apk` — locates `Frever_4.0.5_APKPure.apk` in gitignored repo
+   folders (`apks/`, `analysis/`, `data/`, or repo root — no original APK install
+   needed) or `/storage/emulated/0/Download/`, verifying its MD5 is
+   `c53f40eb25c8738538981ac923871917`. Pass `--gitignore` to restrict discovery
+   to gitignored repo folders.
 2. `check-target-url` — `http://host[:port]/`, ≤ 36 characters.
 3. `check-tools` — `apktool`, `apksigner`, `keytool`, `java` from `PATH`
    (Termux) or from `analysis/tools/` (PC fallback).
 4. `apktool-decode` — `apktool d -s` (keeps the original dex files untouched).
 5. `patch-metadata-hosts` — rewrites the five literals as described above.
 6. `patch-manifest-cleartext` — adds `android:usesCleartextTraffic="true"`.
-7. `apktool-build` — rebuilds the APK.
-8. `keystore` — creates `~/.frevers/frevers.keystore` (password in
+7. `patch-app-icon` — replaces the launcher icon with `public/icons/frever-app-icon.png`.
+8. `apktool-build` — rebuilds the APK.
+9. `keystore` — creates `~/.frevers/frevers.keystore` (password in
    `~/.frevers/keystore.pass`, mode 600) on first run; reused afterwards. Never
    inside the repository.
-9. `sign` — signs with v1+v2+v3 signature schemes via `apksigner` (Termux) or
-   uber-apk-signer (PC fallback). v2/v3 signatures are required for clean
-   installation on Android 7+ / targetSdk 34.
-10. `verify` — runs `apksigner verify --verbose` and `apksigner verify -c` on the
+10. `sign` — signs with v1+v2+v3 signature schemes via `apksigner` (Termux) or
+    uber-apk-signer (PC fallback). v2/v3 signatures are required for clean
+    installation on Android 7+ / targetSdk 34.
+11. `verify` — runs `apksigner verify --verbose` and `apksigner verify -c` on the
     output APK to confirm it is validly signed before publishing (Termux/apksigner
     path only). A failure here means the APK will not install; no output is written.
-11. `md5` — records the size and MD5 shown on the dashboard.
+12. `md5` — records the size and MD5 shown on the dashboard.
 
 ## 4. Verified run (PC, x86_64, JDK 17, apktool 2.9.3)
 

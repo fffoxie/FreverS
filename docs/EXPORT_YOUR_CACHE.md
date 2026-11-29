@@ -7,7 +7,7 @@ If you have ever installed and run **Frever** on an Android phone, tablet, or em
 ## 1. What to Export (and What NOT to Export)
 
 - **EXPORT:** The app's cache directory containing downloaded `.bundle` / `UnityFS` files.
-  - Typical path: `/sdcard/Android/data/com.FriendFactory.Frever/files/`
+  - Typical path: `/storage/emulated/0/Android/data/com.FriendFactory.Frever/files/`
 - **DO NOT EXPORT:** Account credentials, session tokens, passwords, or personal emails.
   - Run `node scripts/sanitize-cache.mjs <your-exported-folder>` before sharing to automatically remove personal data.
 
@@ -25,7 +25,7 @@ If you have ever installed and run **Frever** on an Android phone, tablet, or em
 ### Method B: ADB over USB / Wireless
 ```bash
 # Connect ADB and pull the cache folder directly
-adb pull /sdcard/Android/data/com.FriendFactory.Frever/files ./frever_cache/
+adb pull /storage/emulated/0/Android/data/com.FriendFactory.Frever/files ./frever_cache/
 ```
 
 ### Method C: Directly in Termux on Android
@@ -34,7 +34,7 @@ adb pull /sdcard/Android/data/com.FriendFactory.Frever/files ./frever_cache/
 termux-setup-storage
 
 # Copy downloaded cache files to Termux
-cp -r /sdcard/Android/data/com.FriendFactory.Frever/files ~/frever_cache
+cp -r /storage/emulated/0/Android/data/com.FriendFactory.Frever/files ~/frever_cache
 ```
 
 ---

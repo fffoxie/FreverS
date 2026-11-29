@@ -51,7 +51,8 @@ fi
 
 echo "[start] Starting FreverS server..."
 echo "[start] Local URL: http://127.0.0.1:$PORT/"
-echo "[start] Dashboard: http://127.0.0.1:$PORT/dashboard"
+echo "[start] Connect the standalone FreverS Dashboard APK (output/FreverS-Dashboard.apk) to http://127.0.0.1:$PORT"
+echo "[start] Fallback web dashboard: http://127.0.0.1:$PORT/dashboard"
 
 if command -v ip >/dev/null 2>&1; then
   ip -4 addr show 2>/dev/null | awk '/inet / && $2 !~ /^127\./ { sub(/\/[0-9]+/, "", $2); print "[start] Phone LAN IP: http://" $2 ":'"$PORT"'/" }' || true

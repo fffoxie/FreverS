@@ -367,3 +367,139 @@ export function alignApkZip(inputPath, outputPath) {
     fs.closeSync(inFd);
   }
 }
+
+/**
+ * Copy all entries from inputPath (replacing entryName if present) and append
+ * entryName with payloadBuf (STORED), then write cleanly to outputPath.
+ */
+export function addFileToApkZip(inputPath, outputPath, entryName, payloadBuf) {
+  const stat = fs.statSync(inputPath);
+  const inFd = fs.openSync(inputPath, 'r');
+  const tmpOut = `${outputPath}.tmp-${process.pid}`;
+  let outFd = null;
+
+  try {
+    const { eocd, entries } = readZipEntries(inFd, stat.size);
+    outFd = fs.openSync(tmpOut, 'w');
+    let outPos = 0;
+    const writtenCd = [];
+
+    for (const entry of entries) {
+      if (entry.name === entryName) continue;
+      const payload = entry.compSize > 0 ? Buffer.allocUnsafe(entry.compSize) : Buffer.alloc(0);
+      if (entry.compSize > 0) readExactly(inFd, payload, 0, entry.compSize, entry.dataOffset);
+
+      const cleanFlags = entry.flags & ~0x0008;
+      const lfh = Buffer.allocUnsafe(30);
+      lfh.writeUInt32LE(0x04034b50, 0);
+      lfh.writeUInt16LE(entry.versionNeeded || 20, 4);
+      lfh.writeUInt16LE(cleanFlags, 6);
+      lfh.writeUInt16LE(entry.method, 8);
+      lfh.writeUInt16LE(entry.modTime, 10);
+      lfh.writeUInt16LE(entry.modDate, 12);
+      lfh.writeUInt32LE(entry.crc >>> 0, 14);
+      lfh.writeUInt32LE(entry.compSize >>> 0, 18);
+      lfh.writeUInt32LE(entry.uncompSize >>> 0, 22);
+      lfh.writeUInt16LE(entry.nameBuf.length, 26);
+      lfh.writeUInt16LE(entry.lfhExtra.length, 28);
+
+      const newOffset = outPos;
+      writeAll(outFd, lfh);
+      if (entry.nameBuf.length > 0) writeAll(outFd, entry.nameBuf);
+      if (entry.lfhExtra.length > 0) writeAll(outFd, entry.lfhExtra);
+      if (payload.length > 0) writeAll(outFd, payload);
+      outPos += 30 + entry.nameBuf.length + entry.lfhExtra.length + payload.length;
+
+      const cdEntry = Buffer.allocUnsafe(46);
+      cdEntry.writeUInt32LE(0x02014b50, 0);
+      cdEntry.writeUInt16LE(entry.versionMadeBy, 4);
+      cdEntry.writeUInt16LE(entry.versionNeeded || 20, 6);
+      cdEntry.writeUInt16LE(cleanFlags, 8);
+      cdEntry.writeUInt16LE(entry.method, 10);
+      cdEntry.writeUInt16LE(entry.modTime, 12);
+      cdEntry.writeUInt16LE(entry.modDate, 14);
+      cdEntry.writeUInt32LE(entry.crc >>> 0, 16);
+      cdEntry.writeUInt32LE(entry.compSize >>> 0, 20);
+      cdEntry.writeUInt32LE(entry.uncompSize >>> 0, 24);
+      cdEntry.writeUInt16LE(entry.nameBuf.length, 28);
+      cdEntry.writeUInt16LE(entry.cdExtra.length, 30);
+      cdEntry.writeUInt16LE(entry.comment.length, 32);
+      cdEntry.writeUInt16LE(entry.diskStart, 34);
+      cdEntry.writeUInt16LE(entry.intAttrs, 36);
+      cdEntry.writeUInt32LE(entry.extAttrs >>> 0, 38);
+      cdEntry.writeUInt32LE(newOffset >>> 0, 42);
+      writtenCd.push(cdEntry, entry.nameBuf, entry.cdExtra, entry.comment);
+    }
+
+    const nameBuf = Buffer.from(entryName, 'utf8');
+    const crc = crc32(payloadBuf);
+    const lfh = Buffer.allocUnsafe(30);
+    lfh.writeUInt32LE(0x04034b50, 0);
+    lfh.writeUInt16LE(20, 4);
+    lfh.writeUInt16LE(0, 6);
+    lfh.writeUInt16LE(0, 8); // STORE
+    lfh.writeUInt16LE(0, 10);
+    lfh.writeUInt16LE(0, 12);
+    lfh.writeUInt32LE(crc >>> 0, 14);
+    lfh.writeUInt32LE(payloadBuf.length >>> 0, 18);
+    lfh.writeUInt32LE(payloadBuf.length >>> 0, 22);
+    lfh.writeUInt16LE(nameBuf.length, 26);
+    lfh.writeUInt16LE(0, 28);
+
+    const newOffset = outPos;
+    writeAll(outFd, lfh);
+    writeAll(outFd, nameBuf);
+    if (payloadBuf.length > 0) writeAll(outFd, payloadBuf);
+    outPos += 30 + nameBuf.length + payloadBuf.length;
+
+    const cdEntry = Buffer.allocUnsafe(46);
+    cdEntry.writeUInt32LE(0x02014b50, 0);
+    cdEntry.writeUInt16LE(20, 4);
+    cdEntry.writeUInt16LE(20, 6);
+    cdEntry.writeUInt16LE(0, 8);
+    cdEntry.writeUInt16LE(0, 10);
+    cdEntry.writeUInt16LE(0, 12);
+    cdEntry.writeUInt16LE(0, 14);
+    cdEntry.writeUInt32LE(crc >>> 0, 16);
+    cdEntry.writeUInt32LE(payloadBuf.length >>> 0, 20);
+    cdEntry.writeUInt32LE(payloadBuf.length >>> 0, 24);
+    cdEntry.writeUInt16LE(nameBuf.length, 28);
+    cdEntry.writeUInt16LE(0, 30);
+    cdEntry.writeUInt16LE(0, 32);
+    cdEntry.writeUInt16LE(0, 34);
+    cdEntry.writeUInt16LE(0, 36);
+    cdEntry.writeUInt32LE(0, 38);
+    cdEntry.writeUInt32LE(newOffset >>> 0, 42);
+    writtenCd.push(cdEntry, nameBuf, Buffer.alloc(0), Buffer.alloc(0));
+
+    const cdOffset = outPos;
+    const cdAll = Buffer.concat(writtenCd);
+    writeAll(outFd, cdAll);
+
+    const entryCount = writtenCd.length / 4;
+    const outEocd = Buffer.allocUnsafe(22);
+    outEocd.writeUInt32LE(0x06054b50, 0);
+    outEocd.writeUInt16LE(0, 4);
+    outEocd.writeUInt16LE(0, 6);
+    outEocd.writeUInt16LE(entryCount, 8);
+    outEocd.writeUInt16LE(entryCount, 10);
+    outEocd.writeUInt32LE(cdAll.length >>> 0, 12);
+    outEocd.writeUInt32LE(cdOffset >>> 0, 16);
+    outEocd.writeUInt16LE(eocd.comment.length, 20);
+    writeAll(outFd, outEocd);
+    if (eocd.comment.length > 0) writeAll(outFd, eocd.comment);
+
+    fs.closeSync(outFd);
+    outFd = null;
+    fs.renameSync(tmpOut, outputPath);
+    return { entries: entryCount };
+  } catch (err) {
+    if (outFd !== null) {
+      try { fs.closeSync(outFd); } catch {}
+    }
+    try { fs.rmSync(tmpOut, { force: true }); } catch {}
+    throw err;
+  } finally {
+    fs.closeSync(inFd);
+  }
+}

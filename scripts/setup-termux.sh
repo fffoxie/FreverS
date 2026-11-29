@@ -29,10 +29,11 @@ if command -v pkg >/dev/null 2>&1; then
     echo "[setup] FIX: Run 'pkg update -y && pkg install -y git nodejs'" >&2
     exit 1
   }
-  echo "[setup] attempting optional packages (openjdk-21, apktool, apksigner, android-tools)..."
+  echo "[setup] attempting optional packages (openjdk-21, apktool, apksigner, d8, android-tools)..."
   pkg install -y openjdk-21 apktool apksigner android-tools || {
     echo "[setup] WARNING: Optional APK tool installation failed. APK patching will be unavailable until tools are installed."
   }
+  pkg install -y d8 2>/dev/null || pkg install -y dx 2>/dev/null || true
 fi
 
 # Required Step 1: Git check
@@ -63,8 +64,8 @@ echo "[setup] Node.js version: v$NODE_VERSION (>= 22.13.0 check passed)"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
-# Directories creation & permissions
-mkdir -p data output logs
+# Directories creation & permissions (apks/ and analysis/ are gitignored)
+mkdir -p apks analysis data output logs
 chmod 700 data 2>/dev/null || true
 
 # Required Step 3: npm install
@@ -89,9 +90,9 @@ npm run --silent test:record || {
   echo "[setup] WARNING: Test run failed during setup."
 }
 
-if [ ! -f analysis/Frever_4.0.5_APKPure.apk ] && [ ! -f data/Frever_4.0.5_APKPure.apk ]; then
-  echo "[setup] NOTE: Original APK (Frever_4.0.5_APKPure.apk) is not in analysis/ or data/ yet."
-  echo "[setup]       Place it there before running Create PAPK."
+if [ ! -f apks/Frever_4.0.5_APKPure.apk ] && [ ! -f analysis/Frever_4.0.5_APKPure.apk ] && [ ! -f data/Frever_4.0.5_APKPure.apk ]; then
+  echo "[setup] NOTE: Original APK (Frever_4.0.5_APKPure.apk) is not in gitignored apks/, analysis/, or data/ yet."
+  echo "[setup]       Copy it from /storage/emulated/0/Download/ (or leave it there) before running Create PAPK."
 fi
 
 PORT="${FREVERS_PORT:-${PORT:-3000}}"
@@ -100,8 +101,10 @@ echo "[setup] Setup complete successfully!"
 echo "[setup] Next commands to run:"
 echo "  bash scripts/start.sh"
 echo
-echo "[setup] Dashboard URL:"
-echo "  http://127.0.0.1:${PORT}/dashboard"
+echo "[setup] Build & install the standalone Dashboard APK (connects to FreverS):"
+echo "  node scripts/build-dashboard-apk.mjs"
+echo "  bash scripts/install-dashboard.sh"
 echo
-echo "[setup] After building the PAPK, install via Termux + adb:"
+echo "[setup] Or build & install the patched Frever APK (PAPK) using gitignored apks/:"
+echo "  node scripts/papk.mjs --gitignore --url http://127.0.0.1:${PORT}/"
 echo "  bash scripts/install-termux.sh"

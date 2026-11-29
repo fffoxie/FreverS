@@ -14,14 +14,19 @@ import { alignApk, verifyApkAlignment, inspectZipEntries } from './zipalign.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const analysisDir = path.join(root, 'analysis');
+const apksDir = path.join(root, 'apks');
+const apkDir = path.join(root, 'apk');
 const dataDir = path.join(root, 'data');
 const workDir = path.join(analysisDir, 'papk-work');
 const outDir = path.join(root, 'output');
 const logFile = path.join(root, 'data', 'logs', 'papk.log');
 const statusFile = path.join(root, 'data', 'papk-status.json');
 const keyDir = process.env.FREVERS_KEY_DIR || path.join(os.homedir(), '.frevers');
+const defaultAppIcon = path.join(root, 'public', 'icons', 'frever-app-icon.png');
+const defaultAppIconDensities = path.join(root, 'public', 'icons', 'frever-app');
 const ORIGINAL_MD5 = 'c53f40eb25c8738538981ac923871917';
 const OUTPUT_NAME = 'Frever_4.0.5_FreverS.apk';
+const IGNORED_OUTPUT_APKS = new Set([OUTPUT_NAME.toLowerCase(), 'frevers-dashboard.apk']);
 
 export function lanUrl(port = process.env.FREVERS_PORT || process.env.PORT || 3000) {
   for (const list of Object.values(os.networkInterfaces())) {
@@ -60,8 +65,43 @@ function md5(file) {
   return hash.digest('hex');
 }
 
+/**
+ * Normalize Android / Termux / Linux storage paths.
+ * Devices and file managers often copy paths like:
+ *   emulated/0/Download/Frever_4.0.5_APKPure.apk
+ *   /emulated/0/Download/...
+ *   storage/emulated/0/Download/...
+ *   sdcard/Download/...
+ *   ~/storage/downloads/...
+ */
+export function normalizeDevicePath(rawPath) {
+  if (!rawPath) return '';
+  let cleaned = String(rawPath).trim();
+  if ((cleaned.startsWith('"') && cleaned.endsWith('"')) || (cleaned.startsWith("'") && cleaned.endsWith("'"))) {
+    cleaned = cleaned.slice(1, -1).trim();
+  }
+  if (!cleaned) return '';
+  if (cleaned === '~') return os.homedir();
+  if (cleaned.startsWith('~/')) {
+    return path.join(os.homedir(), cleaned.slice(2));
+  }
+  if (/^\/?emulated\//i.test(cleaned)) {
+    return `/storage/${cleaned.replace(/^\/+/, '')}`;
+  }
+  if (/^storage\/emulated\//i.test(cleaned)) {
+    return `/${cleaned}`;
+  }
+  if (/^sdcard(?:\/|$)/i.test(cleaned)) {
+    return `/${cleaned}`;
+  }
+  if (/^mnt\/sdcard(?:\/|$)/i.test(cleaned)) {
+    return `/${cleaned}`;
+  }
+  return cleaned;
+}
+
 export function isAllowedPath(filePath) {
-  const resolved = path.resolve(filePath);
+  const resolved = path.resolve(normalizeDevicePath(filePath));
   const home = os.homedir();
   const tmp = os.tmpdir();
   const allowedPrefixes = [
@@ -70,21 +110,64 @@ export function isAllowedPath(filePath) {
     tmp,
     '/storage',
     '/sdcard',
+    '/mnt',
     '/data/data/com.termux'
   ];
-  return allowedPrefixes.some((p) => resolved.startsWith(p));
+  return allowedPrefixes.some((p) => resolved === p || resolved.startsWith(p.endsWith(path.sep) ? p : `${p}${path.sep}`));
 }
 
-export function findApkCandidates() {
+export function gitignoreApkSearchDirs() {
+  return [apksDir, apkDir, analysisDir, dataDir, root];
+}
+
+export function findGitignoredApks({ extraDirs = [] } = {}) {
+  const found = [];
+  const dirs = [...extraDirs, ...gitignoreApkSearchDirs()];
+  for (const dir of dirs) {
+    if (!fs.existsSync(dir)) continue;
+    try {
+      const files = fs.readdirSync(dir);
+      for (const f of files) {
+        if (!f.toLowerCase().endsWith('.apk')) continue;
+        if (IGNORED_OUTPUT_APKS.has(f.toLowerCase())) continue;
+        const fullPath = path.join(dir, f);
+        if (dir === root && !f.toLowerCase().includes('frever')) continue;
+        if (fs.statSync(fullPath).isFile() && !found.includes(fullPath)) {
+          found.push(fullPath);
+        }
+      }
+    } catch {
+      // skip unreadable
+    }
+  }
+  found.sort((a, b) => {
+    const aExact = path.basename(a).toLowerCase() === 'frever_4.0.5_apkpure.apk' ? 0 : 1;
+    const bExact = path.basename(b).toLowerCase() === 'frever_4.0.5_apkpure.apk' ? 0 : 1;
+    return aExact - bExact;
+  });
+  return found;
+}
+
+export function findApkCandidates({ extraDirs = [] } = {}) {
   const candidates = [];
   const home = os.homedir();
+  const repoDirs = new Set(gitignoreApkSearchDirs());
   const searchDirs = [
-    analysisDir,
-    dataDir,
+    ...extraDirs,
+    ...gitignoreApkSearchDirs(),
+    '/storage/emulated/0/Download',
+    '/storage/emulated/0/Downloads',
+    '/storage/emulated/0',
+    '/storage/emulated/0/Documents',
+    '/storage/emulated/0/APKPure',
+    '/storage/emulated/0/Android/data/com.apkpure.aegon/files/Download',
+    '/sdcard/Download',
+    '/sdcard/Downloads',
+    '/sdcard',
+    '/mnt/sdcard/Download',
     path.join(home, 'storage', 'downloads'),
     path.join(home, 'storage', 'shared', 'Download'),
-    '/storage/emulated/0/Download',
-    '/sdcard/Download',
+    path.join(home, 'storage', 'shared', 'Downloads'),
     path.join(home, 'Downloads')
   ];
 
@@ -94,9 +177,11 @@ export function findApkCandidates() {
       const files = fs.readdirSync(dir);
       for (const f of files) {
         if (!f.toLowerCase().endsWith('.apk')) continue;
+        if (IGNORED_OUTPUT_APKS.has(f.toLowerCase())) continue;
         const fullPath = path.join(dir, f);
-        if (dir === analysisDir || dir === dataDir || f.toLowerCase().includes('frever')) {
-          if (fs.existsSync(fullPath) && !candidates.includes(fullPath)) {
+        const isRepoFolder = repoDirs.has(dir) && dir !== root;
+        if (isRepoFolder || f.toLowerCase().includes('frever')) {
+          if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile() && !candidates.includes(fullPath)) {
             candidates.push(fullPath);
           }
         }
@@ -105,6 +190,11 @@ export function findApkCandidates() {
       // skip unreadable
     }
   }
+  candidates.sort((a, b) => {
+    const aExact = path.basename(a).toLowerCase() === 'frever_4.0.5_apkpure.apk' ? 0 : 1;
+    const bExact = path.basename(b).toLowerCase() === 'frever_4.0.5_apkpure.apk' ? 0 : 1;
+    return aExact - bExact;
+  });
   return candidates;
 }
 
@@ -213,8 +303,100 @@ export function patchApktoolYml(ymlText) {
   return out;
 }
 
-export function createPapk({ url = lanUrl(), apkPath, statusPath = statusFile, logPath = logFile, out = outDir } = {}) {
-  const status = { state: 'running', url, startedAt: new Date().toISOString(), steps: [] };
+/**
+ * Replace the decoded APK's launcher icon with the FreverS custom icon so the
+ * patched APK displays the attached artwork cleanly on Android 8-14+.
+ */
+export function patchAppIcon(
+  decodedDir,
+  { iconPath = defaultAppIcon, iconDensitiesDir = defaultAppIconDensities } = {}
+) {
+  if (!iconPath || !fs.existsSync(iconPath)) {
+    return { patched: false, replaced: 0, reason: `icon not found at ${iconPath}` };
+  }
+  const manifestPath = path.join(decodedDir, 'AndroidManifest.xml');
+  const resDir = path.join(decodedDir, 'res');
+  if (!fs.existsSync(manifestPath) || !fs.existsSync(resDir)) {
+    return { patched: false, replaced: 0, reason: 'missing AndroidManifest.xml or res/' };
+  }
+
+  const xml = fs.readFileSync(manifestPath, 'utf8');
+  const iconNames = new Set();
+  for (const attr of ['icon', 'roundIcon']) {
+    const m = new RegExp(`android:${attr}\\s*=\\s*"@(?:mipmap|drawable)/([^"]+)"`).exec(xml);
+    if (m) iconNames.add(m[1]);
+  }
+  if (iconNames.size === 0) {
+    iconNames.add('app_icon');
+    iconNames.add('ic_launcher');
+  }
+
+  const pickIconForDir = (dirName) => {
+    for (const density of ['xxxhdpi', 'xxhdpi', 'xhdpi', 'hdpi', 'mdpi']) {
+      if (dirName.includes(density)) {
+        const densityFile = path.join(iconDensitiesDir, `mipmap-${density}`, 'icon.png');
+        if (fs.existsSync(densityFile)) return densityFile;
+      }
+    }
+    return iconPath;
+  };
+
+  let replaced = 0;
+  let removedAdaptiveXml = 0;
+  const resEntries = fs.readdirSync(resDir, { withFileTypes: true });
+  for (const entry of resEntries) {
+    if (!entry.isDirectory()) continue;
+    if (!entry.name.startsWith('mipmap') && !entry.name.startsWith('drawable')) continue;
+    const dirFull = path.join(resDir, entry.name);
+    const files = fs.readdirSync(dirFull);
+    for (const file of files) {
+      const ext = path.extname(file).toLowerCase();
+      const base = path.basename(file, ext);
+      if (!iconNames.has(base)) continue;
+
+      const targetFile = path.join(dirFull, file);
+      if (ext === '.xml' && entry.name.includes('anydpi')) {
+        // Remove adaptive-icon XML wrapper so Android uses our full rounded-square PNG directly.
+        fs.rmSync(targetFile, { force: true });
+        removedAdaptiveXml += 1;
+      } else if (ext === '.png' || ext === '.webp' || ext === '.jpg' || ext === '.jpeg') {
+        const srcIcon = pickIconForDir(entry.name);
+        const destPng = path.join(dirFull, `${base}.png`);
+        if (ext !== '.png') {
+          fs.rmSync(targetFile, { force: true });
+        }
+        fs.copyFileSync(srcIcon, destPng);
+        replaced += 1;
+      }
+    }
+  }
+
+  // Ensure at least mipmap-xxxhdpi and mipmap-xxhdpi exist for crisp launcher rendering
+  if (replaced === 0) {
+    const primaryName = [...iconNames][0];
+    const fallbackDirs = ['mipmap-xxxhdpi', 'mipmap-xxhdpi', 'mipmap-xhdpi', 'mipmap-hdpi', 'mipmap-mdpi'];
+    for (const d of fallbackDirs) {
+      const targetDir = path.join(resDir, d);
+      fs.mkdirSync(targetDir, { recursive: true });
+      fs.copyFileSync(pickIconForDir(d), path.join(targetDir, `${primaryName}.png`));
+      replaced += 1;
+    }
+  }
+
+  return { patched: true, replaced, removedAdaptiveXml, iconNames: [...iconNames] };
+}
+
+export function createPapk({
+  url = lanUrl(),
+  apkPath,
+  useGitignore = false,
+  iconPath = defaultAppIcon,
+  skipIcon = false,
+  statusPath = statusFile,
+  logPath = logFile,
+  out = outDir
+} = {}) {
+  const status = { state: 'running', url, useGitignore: Boolean(useGitignore), startedAt: new Date().toISOString(), steps: [] };
   fs.mkdirSync(path.dirname(logPath), { recursive: true });
   const save = () => fs.writeFileSync(statusPath, JSON.stringify(status, null, 2));
   const log = (m) => fs.appendFileSync(logPath, `${new Date().toISOString()} ${m}\n`);
@@ -241,7 +423,7 @@ export function createPapk({ url = lanUrl(), apkPath, statusPath = statusFile, l
   };
   fs.rmSync(outputPath(out), { force: true });
   try {
-    runSteps({ status, step, url, out, apkOverride: apkPath });
+    runSteps({ status, step, url, out, apkOverride: apkPath, useGitignore, iconPath, skipIcon });
     status.state = 'ok';
     status.finishedAt = new Date().toISOString();
     save();
@@ -252,7 +434,7 @@ export function createPapk({ url = lanUrl(), apkPath, statusPath = statusFile, l
   return status;
 }
 
-function runSteps({ status, step, url, out, apkOverride }) {
+function runSteps({ status, step, url, out, apkOverride, useGitignore, iconPath, skipIcon }) {
   let tools;
   let apkFile;
 
@@ -263,10 +445,25 @@ function runSteps({ status, step, url, out, apkOverride }) {
   });
 
   step('locate-original-apk', () => {
-    const dataApk = path.join(dataDir, 'Frever_4.0.5_APKPure.apk');
-    const analysisApk = path.join(analysisDir, 'Frever_4.0.5_APKPure.apk');
-    const defaultApk = fs.existsSync(dataApk) && !fs.existsSync(analysisApk) ? dataApk : analysisApk;
-    const rawPath = process.env.FREVERS_ORIGINAL_APK || apkOverride || defaultApk;
+    const envApk = process.env.FREVERS_ORIGINAL_APK;
+    const hasExplicitOverride = Boolean(envApk || apkOverride);
+    let rawPath = '';
+
+    if (hasExplicitOverride) {
+      rawPath = normalizeDevicePath(envApk || apkOverride);
+    } else if (useGitignore) {
+      const gitignored = findGitignoredApks();
+      rawPath = gitignored[0] || path.join(apksDir, 'Frever_4.0.5_APKPure.apk');
+    } else {
+      const gitignored = findGitignoredApks();
+      if (gitignored.length > 0) {
+        rawPath = gitignored[0];
+      } else {
+        const deviceCandidates = findApkCandidates();
+        rawPath = deviceCandidates[0] || path.join(apksDir, 'Frever_4.0.5_APKPure.apk');
+      }
+    }
+
     apkFile = path.resolve(rawPath);
 
     if (!isAllowedPath(apkFile)) {
@@ -283,12 +480,14 @@ function runSteps({ status, step, url, out, apkOverride }) {
       status.missingPath = apkFile;
       if (candidates.length > 0) {
         const primaryCandidate = candidates[0];
-        const targetDest = path.join(analysisDir, 'Frever_4.0.5_APKPure.apk');
+        const targetDest = path.join(apksDir, 'Frever_4.0.5_APKPure.apk');
         const copyCmd = `cp "${primaryCandidate}" "${targetDest}"`;
         status.candidateFix = copyCmd;
         throw new Error(`Original APK not found at ${apkFile}.\nFound candidate: ${primaryCandidate}\nCopy command: ${copyCmd}`);
       } else {
-        const msg = `Copy your Frever APK into ~/FreverS/analysis/ or ~/FreverS/data/ and name it Frever_4.0.5_APKPure.apk, then press Create PAPK again. If Android hides the Downloads folder, run termux-setup-storage first.`;
+        const msg = useGitignore
+          ? `Copy your Frever APK (Frever_4.0.5_APKPure.apk) into gitignored ~/FreverS/apks/ or ~/FreverS/analysis/ (no original APK install needed), then press Create PAPK again.`
+          : `Copy your Frever APK into ~/FreverS/apks/ or ~/FreverS/analysis/ (gitignored, no install needed) or leave it in /storage/emulated/0/Download/ as Frever_4.0.5_APKPure.apk, then press Create PAPK again.`;
         status.missingInstruction = msg;
         throw new Error(`Original APK not found at ${apkFile}.\n${msg}`);
       }
@@ -348,7 +547,14 @@ function runSteps({ status, step, url, out, apkOverride }) {
     if (fs.existsSync(ymlPath)) {
       fs.writeFileSync(ymlPath, patchApktoolYml(fs.readFileSync(ymlPath, 'utf8')));
     }
-    return 'usesCleartextTraffic=true, extractNativeLibs=true, Android 13 exported/split checks applied';
+    return 'usesCleartextTraffic=true, extractNativeLibs preserved, Android 13 exported/split checks applied';
+  });
+
+  step('patch-app-icon', () => {
+    if (skipIcon) return 'skipped (--no-icon)';
+    const res = patchAppIcon(decoded, { iconPath });
+    if (!res.patched) return `skipped (${res.reason})`;
+    return `replaced ${res.replaced} icon file(s) (${res.iconNames.join(', ')}; removed ${res.removedAdaptiveXml} adaptive XML)`;
   });
 
   const unsigned = path.join(workDir, 'unsigned.apk');
@@ -467,9 +673,13 @@ const isMain = process.argv[1] && import.meta.url === new URL(`file://${process.
 if (isMain) {
   const i = process.argv.indexOf('--url');
   const a = process.argv.indexOf('--apk');
+  const iconFlag = process.argv.indexOf('--icon');
+  const useGitignore = process.argv.includes('--gitignore') || process.argv.includes('--repo-apk');
+  const skipIcon = process.argv.includes('--no-icon');
   const urlArg = i > -1 ? process.argv[i + 1] : lanUrl();
   const apkArg = a > -1 ? process.argv[a + 1] : undefined;
-  const result = createPapk({ url: urlArg, apkPath: apkArg });
+  const iconArg = iconFlag > -1 ? process.argv[iconFlag + 1] : defaultAppIcon;
+  const result = createPapk({ url: urlArg, apkPath: apkArg, useGitignore, iconPath: iconArg, skipIcon });
   for (const s of result.steps) console.log(`${s.state.padEnd(7)} ${s.name} ${s.detail || ''}`);
   console.log(result.state === 'ok' ? `OK ${result.md5} output/${result.output}` : `FAILED at step ${result.failedStep}`);
   process.exit(result.state === 'ok' ? 0 : 1);

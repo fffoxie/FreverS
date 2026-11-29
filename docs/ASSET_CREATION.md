@@ -59,7 +59,7 @@ Run the import tool from Termux on Android or from Linux/PC:
 node scripts/import-assets.mjs path/to/my_custom_item.bundle
 
 # Ingest an entire directory of bundles
-node scripts/import-assets.mjs /sdcard/Download/frever_assets/
+node scripts/import-assets.mjs /storage/emulated/0/Download/frever_assets/
 ```
 
 This updates `data/assets/catalog.json` and creates a manifest in `data/assets/manifest/`.

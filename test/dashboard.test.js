@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { startTestServer } from './helpers.js';
 import { readCoverage } from '../src/dashboard.js';
+import { syncDashboardAppAssets } from '../scripts/build-dashboard-apk.mjs';
 
 test('GET /dashboard serves the mobile page', async () => {
   const s = await startTestServer();
@@ -25,6 +26,7 @@ test('GET /dashboard/api/state reports checklist, accounts, coverage, logs', asy
     await fetch(`${s.baseUrl}/health`);
     const r = await fetch(`${s.baseUrl}/dashboard/api/state`);
     assert.equal(r.status, 200);
+    assert.equal(r.headers.get('access-control-allow-origin'), '*');
     const state = await r.json();
     assert.deepEqual(state.accounts.map((a) => a.username), ['creator1', 'creator2']);
     assert.ok(state.accounts.every((a) => a.isAdmin === true));
@@ -34,7 +36,32 @@ test('GET /dashboard/api/state reports checklist, accounts, coverage, logs', asy
     assert.ok(state.coverage.confirmed > 0);
     assert.ok(state.coverage.percent > 0 && state.coverage.percent <= 100);
     assert.ok(Array.isArray(state.logs));
+    assert.ok(Array.isArray(state.papk.candidates));
+    assert.ok(Array.isArray(state.papk.gitignoreDirs));
+    assert.ok(state.dashboardApk);
   } finally { await s.close(); }
+});
+
+test('OPTIONS /dashboard/api/state and GET /dashboard/api/papk/candidates support standalone Dashboard APK', async () => {
+  const s = await startTestServer();
+  try {
+    const preflight = await fetch(`${s.baseUrl}/dashboard/api/state`, { method: 'OPTIONS' });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get('access-control-allow-origin'), '*');
+
+    const candRes = await fetch(`${s.baseUrl}/dashboard/api/papk/candidates`);
+    assert.equal(candRes.status, 200);
+    const candData = await candRes.json();
+    assert.ok(Array.isArray(candData.candidates));
+    assert.ok(Array.isArray(candData.gitignoredCandidates));
+    assert.ok(candData.gitignoreDirs.includes('apks/'));
+  } finally { await s.close(); }
+});
+
+test('syncDashboardAppAssets syncs dashboard HTML and all 5 launcher mipmap icons', () => {
+  const res = syncDashboardAppAssets();
+  assert.equal(res.htmlSynced, true);
+  assert.equal(res.iconsSynced, 5);
 });
 
 test('dashboard accounts API creates unlimited Admin alts, switches active account, and deletes accounts', async () => {
