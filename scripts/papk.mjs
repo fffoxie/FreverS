@@ -151,12 +151,9 @@ export function patchAndroidManifest(xml, { resDir = null } = {}) {
     xml = xml.replace(/<application\b/, '<application android:usesCleartextTraffic="true"');
   }
 
-  // 2. Ensure android:extractNativeLibs="true" so armeabi-v7a .so libs load reliably
-  if (/android:extractNativeLibs\s*=\s*"[^"]*"/.test(xml)) {
-    xml = xml.replace(/android:extractNativeLibs\s*=\s*"[^"]*"/g, 'android:extractNativeLibs="true"');
-  } else {
-    xml = xml.replace(/<application\b/, '<application android:extractNativeLibs="true"');
-  }
+  // 2. (intentionally skipped) android:extractNativeLibs is not forced to "true".
+  //    Forcing extraction caused Samsung One UI 5.1 PackageInstaller to reject
+  //    the 32-bit-only APK as "not compatible". Keep the original manifest value.
 
   // 3. Remove flags that cause Android 13 / Samsung PackageInstaller rejection
   xml = xml.replace(/\s+android:testOnly\s*=\s*"[^"]*"/g, '');
@@ -418,11 +415,10 @@ function runSteps({ status, step, url, out, apkOverride }) {
         '--v1-signing-enabled', 'true',
         '--v2-signing-enabled', 'true',
         '--v3-signing-enabled', 'true',
-        '--min-sdk-version', '28',
         '--out', signedTmp,
         aligned
       ]);
-      run(tools.apksigner.cmd, ['verify', '--min-sdk-version', '28', signedTmp]);
+      run(tools.apksigner.cmd, ['verify', signedTmp]);
     } else {
       const dir = path.join(workDir, 'signed');
       run(tools.apksigner.cmd, [

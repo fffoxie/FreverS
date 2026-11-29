@@ -83,7 +83,7 @@ Because the original compiled APK binary is copyrighted/large, it is **not store
    ```
    **Samsung Galaxy S20 5G (Android 13 / One UI 5.1) Install Checklist:**
    * **Uninstall any existing Frever app first** (Play Store / APKPure builds use a different signing key, which causes *"App not installed"*).
-   * **Use a standalone `.apk` (not a `.xapk` split bundle)** — PAPK automatically 4-byte/4KB zipaligns `resources.arsc` & `.so` libraries, fixes Android 13 manifest attributes (`usesCleartextTraffic`, `extractNativeLibs`, `exported`), and applies verified APK Signature Scheme v1+v2+v3.
+   * **Use a standalone `.apk` (not a `.xapk` split bundle)** — PAPK automatically 4-byte/4KB zipaligns `resources.arsc` & `.so` libraries, fixes Android 13 manifest attributes (`usesCleartextTraffic`, `exported`), and applies verified APK Signature Scheme v1+v2+v3.
    * Allow **Install unknown apps** for your file manager/browser (or install via `adb install output/Frever_4.0.5_FreverS.apk`). If Samsung Auto Blocker or Play Protect prompts, tap **More details -> Install anyway**.
    * Note: Galaxy S20 5G supports 32-bit `armeabi-v7a` natively; only 64-bit-only devices (e.g. Pixel 7+, Galaxy S24+) block 32-bit APKs.
 

@@ -135,7 +135,7 @@ test('patchAndroidManifest and patchApktoolYml apply Android 13 / One UI 5.1 fix
 
   const patched = patchAndroidManifest(manifest, { resDir });
   assert.match(patched, /android:usesCleartextTraffic="true"/);
-  assert.match(patched, /android:extractNativeLibs="true"/);
+  assert.match(patched, /android:extractNativeLibs="false"/);
   assert.doesNotMatch(patched, /android:testOnly/);
   assert.doesNotMatch(patched, /android:isSplitRequired/);
   assert.doesNotMatch(patched, /com\.android\.vending\.splits\.required/);
