@@ -1,9 +1,10 @@
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { config as globalConfig } from './config.js';
 import { openDatabase, seedAccounts } from './db.js';
 import { matchEndpoint, normalizePath } from './endpoints.js';
-import { setPublicBaseUrl } from './models.js';
+import { setPublicBaseUrl, getPublicBaseUrl } from './models.js';
 import { handleDashboard } from './dashboard.js';
 import { serveAsset } from './assets.js';
 import { HttpError, parseRequestBody, sendJson, logRequest, logUnknown, logCapturedRequest } from './http.js';
@@ -230,18 +231,76 @@ export function createApp({ dbPath = globalConfig.dbPath, seed = globalConfig.se
   return { server, db, seedResult };
 }
 
+const recentDashboardFile = path.join(globalConfig.rootDir, 'data', 'recent-dashboard.json');
+
+// FreverS tracks the dashboard URL of the currently running instance. On every
+// start the previous file is deleted first so a restarted/new instance never
+// leaves a stale "recent dashboard" URL behind (nothing is left to remove).
+function writeRecentDashboard(url, port, host) {
+  try {
+    fs.rmSync(recentDashboardFile, { force: true });
+    fs.mkdirSync(path.dirname(recentDashboardFile), { recursive: true });
+    fs.writeFileSync(
+      recentDashboardFile,
+      JSON.stringify(
+        {
+          url,
+          port,
+          host,
+          pid: process.pid,
+          startedAt: new Date().toISOString()
+        },
+        null,
+        2
+      ),
+      'utf8'
+    );
+  } catch {
+    // The state file must never prevent the server from starting.
+  }
+}
+
 export async function start({ port = globalConfig.port, host = globalConfig.host, ...options } = {}) {
   const app = createApp(options);
-  await new Promise((resolve, reject) => {
-    app.server.once('error', reject);
-    app.server.listen(port, host, resolve);
-  });
-  const address = app.server.address();
+  const server = app.server;
+  let address;
+  let lastError;
+  // Try the configured port first. On a clash (EADDRINUSE) fall back to an
+  // OS-assigned free port so every start gets a unique URL and never crashes
+  // with "address already in use".
+  const portsToTry = port === 0 ? [0] : [port, 0];
+  for (const tryPort of portsToTry) {
+    try {
+      await new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(tryPort, host, resolve);
+      });
+      address = server.address();
+      break;
+    } catch (error) {
+      lastError = error;
+      try {
+        server.close();
+      } catch {
+        // ignore; ensures a clean state before the next listen attempt
+      }
+      if (error.code === 'EADDRINUSE' && tryPort !== 0) {
+        console.log(`[frevers] port ${tryPort} is already in use; switching to a free port for a unique URL...`);
+        continue;
+      }
+      throw error;
+    }
+  }
+  if (!address) throw lastError || new Error('could not start server');
+
   if (!process.env.FREVERS_PUBLIC_BASE_URL) {
     const advertisedHost = host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
     setPublicBaseUrl(`http://${advertisedHost}:${address.port}`);
   }
-  console.log(`[frevers] listening on http://${host}:${address.port}`);
+  const publicUrl = getPublicBaseUrl();
+  console.log(`[frevers] listening on ${publicUrl}`);
+  console.log(`[frevers] dashboard: ${publicUrl}/dashboard`);
+  writeRecentDashboard(publicUrl, address.port, host);
   if (app.seedResult.created.length > 0) {
     console.log(`[frevers] seeded accounts: ${app.seedResult.created.join(', ')}`);
   }
