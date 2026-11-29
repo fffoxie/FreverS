@@ -29,8 +29,8 @@ if command -v pkg >/dev/null 2>&1; then
     echo "[setup] FIX: Run 'pkg update -y && pkg install -y git nodejs'" >&2
     exit 1
   }
-  echo "[setup] attempting optional packages (openjdk-21, apktool, apksigner)..."
-  pkg install -y openjdk-21 apktool apksigner || {
+  echo "[setup] attempting optional packages (openjdk-21, apktool, apksigner, android-tools)..."
+  pkg install -y openjdk-21 apktool apksigner android-tools || {
     echo "[setup] WARNING: Optional APK tool installation failed. APK patching will be unavailable until tools are installed."
   }
 fi
@@ -102,3 +102,6 @@ echo "  bash scripts/start.sh"
 echo
 echo "[setup] Dashboard URL:"
 echo "  http://127.0.0.1:${PORT}/dashboard"
+echo
+echo "[setup] After building the PAPK, install via Termux + adb:"
+echo "  bash scripts/install-termux.sh"

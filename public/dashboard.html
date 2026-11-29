@@ -249,14 +249,14 @@ li { margin: 4px 0; }
       <pre id="papk-steps" hidden></pre>
 
       <div id="papk-install-card" class="card" style="margin-top:12px; border-color: var(--ok); background: rgba(10, 125, 51, 0.08);" hidden>
-        <div style="font-weight:600; margin-bottom:6px; color:var(--ok)">Install on your Samsung Galaxy S20 (Android 13 / One UI 5.1)</div>
+        <div style="font-weight:600; margin-bottom:6px; color:var(--ok)">Install via Termux + adb (no browser download)</div>
         <ol style="margin:2px 0 2px 16px; padding:0; font-size:0.85rem; line-height:1.5">
-          <li>Uninstall the official Frever app first (<b>Settings → Apps → Frever → Uninstall</b>). Installing the PAPK over it fails because the signature changed.</li>
-          <li>Grant install permission: <b>Settings → Apps → [your browser / My Files] → Install unknown apps → Allow from this source</b>.</li>
-          <li>Download <code>Frever_4.0.5_FreverS.apk</code> from the link above, then open it in <b>My Files → Downloads</b> and tap Install.</li>
-          <li>Open Frever and log in — it will point at your local FreverS server.</li>
+          <li><b>Uninstall the official Frever app first</b> (<b>Settings → Apps → Frever → Uninstall</b>). Installing the PAPK over it fails because the signature changed.</li>
+          <li>Enable <b>USB debugging</b> on your phone and grant computer access when prompted.</li>
+          <li>In Termux, run: <code>bash scripts/install-termux.sh</code> — this installs the PAPK via <code>adb install -r -d</code> and launches it.</li>
+          <li>If Samsung Auto Blocker blocks it: <b>Settings → Security and privacy → Auto Blocker</b> → allow apps from sources other than Play Store, or tap <b>More details → Install anyway</b>.</li>
         </ol>
-        <div class="muted" style="margin-top:6px; font-size:0.8rem">Keep the FreverS server running on your PC/Termux while you play; the game talks to it over your local network.</div>
+        <div class="muted" style="margin-top:6px; font-size:0.8rem">Keep the FreverS server running in Termux while you play; the game talks to it over your local network.</div>
       </div>
     </div>
   </section>

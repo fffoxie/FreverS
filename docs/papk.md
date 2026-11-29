@@ -129,11 +129,18 @@ dashboard shows the exact failing step (`check-tools`, `apktool-decode`,
   a **signature mismatch**: uninstall the official Frever app first
   (Settings → Apps → Frever → Uninstall), because the PAPK is re-signed with a
   different certificate and cannot be installed over the official app.
-- Grant **Install unknown apps** for your browser or My Files (Settings → Apps →
-  [app] → Install unknown apps → Allow from this source), then open the downloaded
-  `Frever_4.0.5_FreverS.apk` in My Files → Downloads and tap Install.
-- Keep the FreverS server running on your PC/Termux while you play; the game
-  talks to it over your local network.
+- **Install via adb from Termux (recommended over browser download):**
+  ```bash
+  bash scripts/install-termux.sh
+  ```
+  This uninstalls the old app, installs `output/Frever_4.0.5_FreverS.apk`
+  via `adb install -r -d`, and launches it. Enable USB debugging on the phone
+  and grant computer access when `adb` prompts.
+- If Samsung Auto Blocker or Play Protect blocks the install, go to
+  **Settings → Security and privacy → Auto Blocker** → allow apps from sources
+  other than Play Store, or tap **More details → Install anyway**.
+- Keep the FreverS server running in Termux while you play; the game talks
+  to it over your local network.
 
 ## 7. Fallback: build the PAPK on a PC
 

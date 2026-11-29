@@ -70,22 +70,21 @@ Because the original compiled APK binary is copyrighted/large, it is **not store
    *(If you have a custom/modified 4.0.5 APK whose MD5 differs from `c53f40eb25c8738538981ac923871917`, run with `FREVERS_SKIP_MD5=1`.)*
 
 2. Generate the patched APK (**PAPK**):
-   * **Via Browser Dashboard:** Open `http://127.0.0.1:3000/dashboard`, go to **PAPK Tool**, verify the target URL (e.g. `http://127.0.0.1:3000/` or your LAN IP, **must be ≤ 36 characters**), and click **Create PAPK**.
-   * **Via CLI:**
+   * **Via CLI:** Generate from Termux:
      ```bash
      node scripts/papk.mjs --url http://127.0.0.1:3000/
      ```
      *(If using a custom build: `FREVERS_SKIP_MD5=1 node scripts/papk.mjs --url http://127.0.0.1:3000/`)*
 
-3. Install the generated APK from `output/Frever_4.0.5_FreverS.apk`:
+3. Install & launch via **adb** from Termux (no dashboard download needed):
    ```bash
-   cp output/Frever_4.0.5_FreverS.apk ~/storage/downloads/Frever_4.0.5_FreverS.apk
+   bash scripts/install-termux.sh
    ```
-   **Samsung Galaxy S20 5G (Android 13 / One UI 5.1) Install Checklist:**
-   * **Uninstall any existing Frever app first** (Play Store / APKPure builds use a different signing key, which causes *"App not installed"*).
-   * **Use a standalone `.apk` (not a `.xapk` split bundle)** — PAPK automatically 4-byte/4KB zipaligns `resources.arsc` & `.so` libraries, fixes Android 13 manifest attributes (`usesCleartextTraffic`, `exported`), and applies verified APK Signature Scheme v1+v2+v3.
-   * Allow **Install unknown apps** for your file manager/browser (or install via `adb install output/Frever_4.0.5_FreverS.apk`). If Samsung Auto Blocker or Play Protect prompts, tap **More details -> Install anyway**.
-   * Note: Galaxy S20 5G supports 32-bit `armeabi-v7a` natively; only 64-bit-only devices (e.g. Pixel 7+, Galaxy S24+) block 32-bit APKs.
+   **Samsung Galaxy S20 5G (Android 13 / One UI 5.1) notes:**
+   * **Uninstall any existing Frever app first** (Play Store / APKPure builds use a different signing key, which causes "App not installed").
+   * Galaxy S20 5G supports 32-bit `armeabi-v7a` natively on Android 13 / One UI 5.1 — only 64-bit-only devices (e.g. Pixel 7+, Galaxy S24+) block 32-bit APKs.
+   * If Samsung Auto Blocker or Play Protect blocks the install, go to **Settings → Security and privacy → Auto Blocker** → allow apps from sources other than Play Store, or tap **More details → Install anyway**.
+   * Enable **USB debugging** on the phone and grant computer access when `adb` prompts.
 
 ### Option B: Build from Unity Source (`FriendFactory/frever-open-unity-client`)
 
