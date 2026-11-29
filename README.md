@@ -7,30 +7,13 @@ Once installed on Termux (or Linux/PC), you can log in, create & customize chara
 > **Note:** Non-commercial, fan-maintained preservation tool. Not affiliated with Friend Factory AB.
 
 ---
-
-## What Is Included Out of the Box
-
-* **Full Official FriendFactory Asset Catalog (`src/data/frever-open-catalog.json`):**
-  * **3,465 Wardrobe & Accessory Items** across all **13 categories**: Tops & Jackets, Pants & Bottoms, Shoes, Hair, Glasses, Skirts, Outfits, Headwear, Jewelry, Accessories, Socks, Makeup, and Body & Face.
-  * **1,472 Body Animations & Poses** from `frever-open-animation-pack-1` through `4`.
-  * **6 Set Locations / Scenes**: Slumber Party Room, Laboratory, Preppy Bedroom, Bohemian Bedroom, Maya Studio, and Main Stage.
-  * **103 Global UMA Base Models & Recipes** from `frever-open-global-uma-assets`.
-* **Everything Premium Is 100% Free:**
-  * Season Pass (`IsPremium` / `HasPremiumPass`) is unlocked at **$0** cost.
-  * Unlimited **Coins (`SoftCurrency`)** and **Gems (`HardCurrency`)** via `/api/me/balance/initial` (100,000 Coins + 100,000 Gems), free $0 IAP bundles, and free currency exchanges.
-  * All wardrobes, accessories, animations, set locations, VFX, camera filters, voice filters, and store deals are unlocked and priced at **0 Coins / 0 Gems**.
-* **End-to-End Video, Social & Studio Flows:**
-  * OAuth login, account registration, character creation & outfit saving, level drafts, local file storage & transcoding, video upload/publish, web player & share links, likes, comments, notifications, followers/friends, crews, and direct/crew chat.
-
----
-
 ## 1. Quick Setup on Termux (Android)
 
-Install Termux from **F-Droid** (the Google Play version is outdated and unsupported). Run these commands once in Termux:
+Install Termux from **F-Droid** (the Google Play version is outdated and unsupported). Run these once in Termux:
 
 ```bash
-# 1. Update packages & install runtime tools
-pkg update -y && pkg install -y git nodejs openjdk-21 apktool apksigner python zip unzip curl
+# 1. Update packages & install runtime tools (incl. adb via android-tools)
+pkg update -y && pkg install -y git nodejs openjdk-21 apktool apksigner python zip unzip curl android-tools
 
 # 2. Grant shared storage access (tap Allow on the Android prompt)
 termux-setup-storage
@@ -42,49 +25,40 @@ cd FreverS
 
 # 4. Run automated setup (verifies Node >= 22.13, installs npm deps, creates & seeds SQLite DB)
 bash scripts/setup-termux.sh
+```
 
-# 5. Start the local server
+`setup-termux.sh` installs `adb` (android-tools) so you can install and launch the APK straight from Termux — no browser or dashboard download needed.
+
+## 2. Start the Server, Build & Install the APK
+
+Keep Termux running in the background (`scripts/start.sh` automatically acquires `termux-wake-lock`).
+
+```bash
+# 1. Start the local server (listens on http://127.0.0.1:3000/)
 bash scripts/start.sh
 ```
 
-By default the server listens on port **`3000`** (override anytime with `FREVERS_PORT=8080 bash scripts/start.sh`):
+The server runs in the same Termux session. Leave it running while you play — the app talks to `http://127.0.0.1:3000/`.
 
-* **Dashboard & PAPK Tool:** `http://127.0.0.1:3000/dashboard`
+```bash
+# 2. Place a clean copy of Frever 4.0.5 (Frever_4.0.5_APKPure.apk) into analysis/ or data/
+#    (or leave it in your Android Download/ folder for auto-detection)
+cp ~/storage/downloads/Frever_4.0.5_APKPure.apk ~/FreverS/analysis/Frever_4.0.5_APKPure.apk
 
-Keep Termux running in the background while using the app (`scripts/start.sh` automatically acquires `termux-wake-lock`).
+# 3. Generate the patched APK (PAPK)
+node scripts/papk.mjs --url http://127.0.0.1:3000/
 
----
+# 4. Install & launch via adb — app appears on your home screen
+bash scripts/install-termux.sh
+```
 
-## 2. Obtain & Patch the Frever APK (Create PAPK)
+`install-termux.sh` uninstalls any existing Frever app, installs `output/Frever_4.0.5_FreverS.apk` via `adb install -r -d`, and opens it automatically so it appears on your phone's home screen.
 
-Because the original compiled APK binary is copyrighted/large, it is **not stored inside git** (`*.apk`, `analysis/`, `data/`, and `output/` are git-ignored). You can either patch the official Frever `4.0.5` APK directly on your phone/PC or compile the open-source Unity client from source.
-
-### Option A: Patch the Official Frever 4.0.5 APK (Recommended)
-
-1. Place a clean copy of **Frever 4.0.5** (`Frever_4.0.5_APKPure.apk`) into either `~/FreverS/analysis/` or `~/FreverS/data/` (or leave it in your Android `Download/` folder for auto-detection):
-   ```bash
-   cp ~/storage/downloads/Frever_4.0.5_APKPure.apk ~/FreverS/analysis/Frever_4.0.5_APKPure.apk
-   # or:
-   cp /storage/emulated/0/Download/Frever_4.0.5_APKPure.apk ~/FreverS/data/Frever_4.0.5_APKPure.apk
-   ```
-   *(If you have a custom/modified 4.0.5 APK whose MD5 differs from `c53f40eb25c8738538981ac923871917`, run with `FREVERS_SKIP_MD5=1`.)*
-
-2. Generate the patched APK (**PAPK**):
-   * **Via CLI:** Generate from Termux:
-     ```bash
-     node scripts/papk.mjs --url http://127.0.0.1:3000/
-     ```
-     *(If using a custom build: `FREVERS_SKIP_MD5=1 node scripts/papk.mjs --url http://127.0.0.1:3000/`)*
-
-3. Install & launch via **adb** from Termux (no dashboard download needed):
-   ```bash
-   bash scripts/install-termux.sh
-   ```
-   **Samsung Galaxy S20 5G (Android 13 / One UI 5.1) notes:**
-   * **Uninstall any existing Frever app first** (Play Store / APKPure builds use a different signing key, which causes "App not installed").
-   * Galaxy S20 5G supports 32-bit `armeabi-v7a` natively on Android 13 / One UI 5.1 — only 64-bit-only devices (e.g. Pixel 7+, Galaxy S24+) block 32-bit APKs.
-   * If Samsung Auto Blocker or Play Protect blocks the install, go to **Settings → Security and privacy → Auto Blocker** → allow apps from sources other than Play Store, or tap **More details → Install anyway**.
-   * Enable **USB debugging** on the phone and grant computer access when `adb` prompts.
+**Samsung Galaxy S20 5G (Android 13 / One UI 5.1) notes:**
+* **Uninstall any existing Frever app first** (Play Store / APKPure builds use a different signing key, which causes "App not installed").
+* Galaxy S20 5G supports 32-bit `armeabi-v7a` natively on Android 13 / One UI 5.1 — only 64-bit-only devices (e.g. Pixel 7+, Galaxy S24+) block 32-bit APKs.
+* Enable **USB debugging** on the phone and grant computer access when `adb` prompts.
+* If Samsung Auto Blocker or Play Protect blocks the install, go to **Settings → Security and privacy → Auto Blocker** → allow apps from sources other than Play Store, or tap **More details → Install anyway**.
 
 ### Option B: Build from Unity Source (`FriendFactory/frever-open-unity-client`)
 
