@@ -264,10 +264,16 @@ export function patchAndroidManifest(xml, { resDir = null } = {}) {
     }
   );
 
-  // 5. If networkSecurityConfig is referenced, allow cleartext inside that XML too
+  // 5. Always enforce a permissive networkSecurityConfig XML for local HTTP + user/system CAs
   const nscMatch = /android:networkSecurityConfig\s*=\s*"@xml\/([A-Za-z0-9_.-]+)"/.exec(xml);
-  if (nscMatch && resDir) {
-    const nscFile = path.join(resDir, 'xml', `${nscMatch[1]}.xml`);
+  const nscName = nscMatch ? nscMatch[1] : 'network_security_config';
+  if (!nscMatch) {
+    xml = xml.replace(/<application\b/, `<application android:networkSecurityConfig="@xml/${nscName}"`);
+  }
+  if (resDir) {
+    const xmlDir = path.join(resDir, 'xml');
+    const nscFile = path.join(xmlDir, `${nscName}.xml`);
+    fs.mkdirSync(xmlDir, { recursive: true });
     if (fs.existsSync(nscFile)) {
       let nscXml = fs.readFileSync(nscFile, 'utf8');
       nscXml = nscXml.replace(/cleartextTrafficPermitted\s*=\s*"false"/g, 'cleartextTrafficPermitted="true"');
@@ -275,6 +281,11 @@ export function patchAndroidManifest(xml, { resDir = null } = {}) {
         nscXml = nscXml.replace(/<network-security-config\b[^>]*>/, '$&\n    <base-config cleartextTrafficPermitted="true" />');
       }
       fs.writeFileSync(nscFile, nscXml);
+    } else {
+      fs.writeFileSync(
+        nscFile,
+        `<?xml version="1.0" encoding="utf-8"?>\n<network-security-config>\n    <base-config cleartextTrafficPermitted="true">\n        <trust-anchors>\n            <certificates src="system" />\n            <certificates src="user" />\n        </trust-anchors>\n    </base-config>\n</network-security-config>\n`
+      );
     }
   }
 
@@ -301,6 +312,67 @@ export function patchApktoolYml(ymlText) {
     });
   }
   return out;
+}
+
+/**
+ * Replace the decoded APK's launcher display name with FreverS across AndroidManifest.xml
+ * and all res/values strings.xml resources.
+ */
+export function patchAppName(decodedDir, appName = 'FreverS') {
+  const manifestPath = path.join(decodedDir, 'AndroidManifest.xml');
+  if (!fs.existsSync(manifestPath)) {
+    return { patched: false, updatedStrings: 0, reason: 'missing AndroidManifest.xml' };
+  }
+
+  let xml = fs.readFileSync(manifestPath, 'utf8');
+  const stringKeys = new Set(['app_name']);
+
+  // Collect any @string/<key> label references on <application> or <activity>/<activity-alias>
+  for (const m of xml.matchAll(/<(?:application|activity|activity-alias)\b[^>]*android:label\s*=\s*"@string\/([^"]+)"/g)) {
+    stringKeys.add(m[1]);
+  }
+
+  // Update <application ... android:label="...">
+  xml = xml.replace(/<application\b([^>]*)>/, (full, attrs) => {
+    if (/android:label\s*=\s*"[^"]*"/.test(attrs)) {
+      return `<application${attrs.replace(/android:label\s*=\s*"[^"]*"/g, `android:label="${appName}"`)}>`;
+    }
+    return `<application android:label="${appName}"${attrs}>`;
+  });
+
+  // Update any <activity> or <activity-alias> carrying android:label
+  xml = xml.replace(/<(activity|activity-alias)\b([^>]*)>/g, (full, tag, attrs) => {
+    if (!/android:label\s*=/.test(attrs)) return full;
+    return `<${tag}${attrs.replace(/android:label\s*=\s*"[^"]*"/g, `android:label="${appName}"`)}>`;
+  });
+
+  fs.writeFileSync(manifestPath, xml);
+
+  let updatedStrings = 0;
+  const resDir = path.join(decodedDir, 'res');
+  if (fs.existsSync(resDir)) {
+    for (const entry of fs.readdirSync(resDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.startsWith('values')) continue;
+      const stringsFile = path.join(resDir, entry.name, 'strings.xml');
+      if (!fs.existsSync(stringsFile)) continue;
+      let strXml = fs.readFileSync(stringsFile, 'utf8');
+      let changed = false;
+      for (const key of stringKeys) {
+        const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp(`(<string\\b[^>]*name="${escapedKey}"[^>]*>)([\\s\\S]*?)(<\\/string>)`, 'g');
+        if (re.test(strXml)) {
+          strXml = strXml.replace(re, `$1${appName}$3`);
+          changed = true;
+        }
+      }
+      if (changed) {
+        fs.writeFileSync(stringsFile, strXml);
+        updatedStrings += 1;
+      }
+    }
+  }
+
+  return { patched: true, appName, updatedStrings };
 }
 
 /**
@@ -548,6 +620,12 @@ function runSteps({ status, step, url, out, apkOverride, useGitignore, iconPath,
       fs.writeFileSync(ymlPath, patchApktoolYml(fs.readFileSync(ymlPath, 'utf8')));
     }
     return 'usesCleartextTraffic=true, extractNativeLibs preserved, Android 13 exported/split checks applied';
+  });
+
+  step('patch-app-name', () => {
+    const res = patchAppName(decoded, 'FreverS');
+    if (!res.patched) return `skipped (${res.reason})`;
+    return `appName=${res.appName} (${res.updatedStrings} strings.xml file(s) updated)`;
   });
 
   step('patch-app-icon', () => {

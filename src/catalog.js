@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
-import { characterDto, safeJsonParse } from './models.js';
+import { characterDto, requestBaseUrl, safeJsonParse } from './models.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CATALOG_DATA_PATH = path.join(__dirname, 'data', 'frever-open-catalog.json');
@@ -131,6 +132,213 @@ export function readLocalCatalogJson(assetRoot) {
   } catch {
     return [];
   }
+}
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i += 1) {
+    let c = i;
+    for (let k = 0; k < 8; k += 1) {
+      c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+export function crc32Uint(buffer) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < buffer.length; i += 1) {
+    crc = CRC32_TABLE[(crc ^ buffer[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function extensionEnumFor(filename) {
+  const ext = path.extname(filename).toLowerCase();
+  if (ext === '.png') return 2;
+  if (ext === '.mp4') return 3;
+  if (ext === '.txt') return 4;
+  if (ext === '.wav') return 5;
+  if (ext === '.mp3') return 6;
+  if (ext === '.gif') return 7;
+  if (ext === '.jpg' || ext === '.jpeg') return 8;
+  return 0;
+}
+
+function fileInfoDto({ url, name, version = '1', platform = 'Android', fileKind = 0, extension = 0, size = 0, sha256 = '', md5 = '', crc = 0, tags = [] }) {
+  return {
+    Source: 0,
+    Version: String(version),
+    File: fileKind,
+    Extension: extension,
+    Platform: String(platform).toLowerCase() === 'ios' ? 1 : 2,
+    UnityVersion: '2022.3',
+    AssetManagerVersion: '1',
+    Tags: tags.length ? tags : [name],
+    Url: url,
+    Size: size,
+    Hash: sha256,
+    Md5: md5,
+    Crc: crc
+  };
+}
+
+export function scanLocalBundles(assetRoot, { baseUrl = '', platform = 'Android', req = null } = {}) {
+  const root = assetRoot || path.join(path.dirname(config.dbPath), 'assets');
+  const resolvedBase = (baseUrl || requestBaseUrl(req)).replace(/\/+$/, '');
+  const manifestsDir = path.join(root, 'manifest');
+  const manifestById = new Map();
+
+  if (fs.existsSync(manifestsDir)) {
+    for (const file of fs.readdirSync(manifestsDir)) {
+      if (!file.endsWith('.json')) continue;
+      try {
+        const parsed = JSON.parse(fs.readFileSync(path.join(manifestsDir, file), 'utf8'));
+        if (parsed && parsed.id) manifestById.set(String(parsed.id), parsed);
+      } catch {}
+    }
+  }
+
+  const catalogById = new Map();
+  for (const entry of readLocalCatalogJson(root)) {
+    if (entry && entry.id) catalogById.set(String(entry.id), entry);
+  }
+
+  const candidateDirs = [
+    { dir: path.join(root, 'bundles', platform), relPrefix: `bundles/${platform}` },
+    { dir: path.join(root, 'bundles'), relPrefix: 'bundles', skipSubdirs: true }
+  ];
+
+  const seenNames = new Set();
+  const items = [];
+  let seqId = 1;
+
+  for (const { dir, relPrefix, skipSubdirs } of candidateDirs) {
+    if (!fs.existsSync(dir)) continue;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (skipSubdirs) continue;
+        continue;
+      }
+      if (entry.name.startsWith('.')) continue;
+      const fullPath = path.join(dir, entry.name);
+      const buf = fs.readFileSync(fullPath);
+      const manifest = manifestById.get(entry.name) || manifestById.get(path.basename(entry.name, path.extname(entry.name)));
+      const cat = catalogById.get(entry.name) || catalogById.get(path.basename(entry.name, path.extname(entry.name)));
+      const sha256 = manifest?.hash || createHash('sha256').update(buf).digest('hex');
+      const md5 = createHash('md5').update(buf).digest('hex');
+      const crc = crc32Uint(buf);
+      const relativePath = `${relPrefix}/${entry.name}`;
+      const url = `${resolvedBase}/assets/${relativePath.split('/').map(encodeURIComponent).join('/')}`;
+      const cleanName = cat?.name || path.basename(entry.name, path.extname(entry.name));
+      const key = `${relativePath}`;
+      if (seenNames.has(key)) continue;
+      seenNames.add(key);
+
+      const id = Number(cat?.numericId || cat?.id || seqId) || seqId;
+      seqId += 1;
+      const version = String(cat?.version || manifest?.version || '1');
+      const info = fileInfoDto({
+        url,
+        name: cleanName,
+        version,
+        platform,
+        fileKind: 0,
+        extension: extensionEnumFor(entry.name),
+        size: buf.length,
+        sha256,
+        md5,
+        crc,
+        tags: [entry.name, cleanName]
+      });
+
+      items.push({
+        Id: id,
+        Name: cleanName,
+        BundleName: entry.name,
+        Type: cat?.type || manifest?.type || 'bundle',
+        Platform: platform,
+        Version: version,
+        Url: url,
+        FileUrl: url,
+        RelativePath: relativePath,
+        Size: buf.length,
+        Hash: sha256,
+        Sha256: sha256,
+        Md5: md5,
+        Crc: crc,
+        Crc32: crc.toString(16).padStart(8, '0'),
+        Tags: [entry.name, cleanName],
+        Files: [info]
+      });
+    }
+  }
+
+  return items;
+}
+
+export function buildAssetBundleIndex(assetRoot, { baseUrl = '', db = null, platform = 'Android', req = null } = {}) {
+  const resolvedBase = (baseUrl || requestBaseUrl(req)).replace(/\/+$/, '');
+  const items = scanLocalBundles(assetRoot, { baseUrl: resolvedBase, platform, req });
+
+  if (db) {
+    try {
+      const rows = db.prepare('SELECT * FROM asset_files WHERE platform = ? OR platform = "" ORDER BY id').all(platform);
+      for (const row of rows) {
+        const url = `${resolvedBase}/storage/${encodeURIComponent(row.storage_key)}`;
+        const name = `${row.asset_type}_${row.asset_id}`;
+        const existing = items.find((i) => i.Name === name || i.Url === url);
+        if (!existing) {
+          items.push({
+            Id: Number(row.asset_id),
+            Name: name,
+            BundleName: row.storage_key,
+            Type: row.asset_type,
+            Platform: row.platform || platform,
+            Version: row.version || '1',
+            Url: url,
+            FileUrl: url,
+            RelativePath: `storage/${row.storage_key}`,
+            Size: Number(row.size || 0),
+            Hash: row.sha256 || '',
+            Sha256: row.sha256 || '',
+            Md5: row.md5 || '',
+            Crc: 0,
+            Crc32: '00000000',
+            Tags: [row.asset_type, name],
+            Files: [
+              fileInfoDto({
+                url,
+                name,
+                version: row.version || '1',
+                platform: row.platform || platform,
+                fileKind: row.file_kind === 'Thumbnail' ? 1 : 0,
+                extension: extensionEnumFor(row.storage_key),
+                size: Number(row.size || 0),
+                sha256: row.sha256 || '',
+                md5: row.md5 || '',
+                crc: 0,
+                tags: [row.asset_type, name]
+              })
+            ]
+          });
+        }
+      }
+    } catch {}
+  }
+
+  return {
+    Version: '1',
+    Platform: platform,
+    BaseUrl: `${resolvedBase}/assets/`,
+    CdnBaseUrl: `${resolvedBase}/api/Cdn/`,
+    GeneratedAt: new Date().toISOString(),
+    Count: items.length,
+    Items: items,
+    AssetBundleIndexItems: items,
+    Bundles: items
+  };
 }
 
 const DEFAULT_WARDROBE_CATEGORIES = [
@@ -379,25 +587,35 @@ export function buildMetadataPack() {
     FeatureFlags: [
       { Key: 'allow_local_offline_mode', Enabled: true },
       { Key: 'allow_character_creation', Enabled: true },
-      { Key: 'free_premium_store', Enabled: true }
+      { Key: 'free_premium_store', Enabled: true },
+      { Key: 'enable_studio_ragdoll', Enabled: true }
     ]
   };
 }
 
-export function buildPreFetchPack(assetRoot = null) {
+export function buildPreFetchPack(assetRoot = null, req = null) {
   const catalog = readLocalCatalogJson(assetRoot);
+  const bundles = assetRoot ? scanLocalBundles(assetRoot, { req }) : [];
+  const bundleByName = new Map();
+  for (const b of bundles) {
+    bundleByName.set(b.Name.toLowerCase(), b.Files);
+    bundleByName.set(b.BundleName.toLowerCase(), b.Files);
+  }
   const setLocations = [];
   const bodyAnimations = [];
   const umaBundles = [];
   for (const [idx, item] of catalog.entries()) {
-    const entry = { Id: Number(item.numericId || idx + 100), Files: item.files || [] };
+    const idName = String(item.id || item.name || '').toLowerCase();
+    const files = (Array.isArray(item.files) && item.files.length ? item.files : null) || bundleByName.get(idName) || [];
+    const entry = { Id: Number(item.numericId || idx + 100), Files: files };
     if (item.type === 'map' || item.type === 'set_location') setLocations.push(entry);
     else if (item.type === 'animation' || item.type === 'body_animation') bodyAnimations.push(entry);
     else if (item.type === 'wardrobe' || item.type === 'uma') umaBundles.push(entry);
   }
   if (setLocations.length === 0) {
     for (const s of BASE_SET_LOCATIONS) {
-      setLocations.push({ Id: s.Id, Files: s.Files || [] });
+      const files = (s.Files && s.Files.length ? s.Files : null) || bundleByName.get(s.Name.toLowerCase()) || [];
+      setLocations.push({ Id: s.Id, Files: files });
     }
   }
   return {
@@ -499,6 +717,24 @@ export function getBodyAnimations(assetRoot = null) {
         { Id: 4, Name: 'anim_walk_catwalk', BodyAnimationCategoryId: 3, Looping: true, Locomotion: true, Continous: true, HasFaceAnimation: false, Files: [] },
         { Id: 5, Name: 'anim_wave_hello', BodyAnimationCategoryId: 2, Looping: false, Locomotion: false, Continous: false, HasFaceAnimation: true, Files: [] }
       ];
+  if (!defaults.some((a) => a.Name === 'anim_ragdoll_fall')) {
+    defaults.push({
+      Id: 9001,
+      Name: 'anim_ragdoll_fall',
+      DisplayName: 'Ragdoll Fall',
+      BodyAnimationCategoryId: 3,
+      BodyAnimationGroupId: 1,
+      AssetTierId: 1,
+      Looping: false,
+      Locomotion: false,
+      Continous: false,
+      HasFaceAnimation: false,
+      IsRagdoll: true,
+      OrderIndexByCategory: defaults.length + 1,
+      Files: [],
+      AssetOffer: null
+    });
+  }
   const fileNames = readAssetListFile(assetRoot, 'animations.txt');
   const existingNames = new Set(defaults.map((d) => d.Name));
   let nextId = Math.max(...defaults.map((d) => d.Id), 99) + 1;
@@ -615,7 +851,8 @@ export function getEditorSettings() {
       CharacterLimit: 3,
       EventDeletion: { AllowDeletingLastEvent: false },
       MusicSettings: { AllowUserSounds: true, AllowCommercialMusic: true },
-      SetLocationSettings: { AllowCreatingNewSetLocation: true }
+      SetLocationSettings: { AllowCreatingNewSetLocation: true },
+      RagdollSettings: { AllowRagdollButton: true, EnableStudioRagdoll: true, RagdollAnimationId: 9001 }
     },
     PostRecordEditorSettings: {
       VolumeSettings: { AllowEditing: true },

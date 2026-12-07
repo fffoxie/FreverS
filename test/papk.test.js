@@ -12,6 +12,7 @@ import {
   normalizeDevicePath,
   isAllowedPath,
   findGitignoredApks,
+  patchAppName,
   patchAppIcon
 } from '../scripts/papk.mjs';
 import { addFileToApkZip } from '../scripts/apk-zip.mjs';
@@ -261,4 +262,42 @@ with zipfile.ZipFile(sys.argv[1], 'w') as z:
   const unzipOut = execFileSync('unzip', ['-t', alignedApk], { encoding: 'utf8' });
   assert.match(unzipOut, /classes\.dex/);
   assert.match(unzipOut, /No errors detected/);
+});
+
+test('patchAndroidManifest creates network_security_config.xml when absent', () => {
+  const nscDir = path.join(dir, 'decoded-no-nsc');
+  const resDir = path.join(nscDir, 'res');
+  fs.mkdirSync(resDir, { recursive: true });
+  const patched = patchAndroidManifest('<manifest><application android:label="Frever"></application></manifest>', { resDir });
+  assert.match(patched, /android:networkSecurityConfig="@xml\/network_security_config"/);
+  const nscXml = fs.readFileSync(path.join(resDir, 'xml', 'network_security_config.xml'), 'utf8');
+  assert.match(nscXml, /cleartextTrafficPermitted="true"/);
+  assert.match(nscXml, /certificates src="user"/);
+});
+
+test('patchAppName updates AndroidManifest.xml and strings.xml to FreverS', () => {
+  const decoded = path.join(dir, 'decoded-name-test');
+  fs.mkdirSync(path.join(decoded, 'res', 'values'), { recursive: true });
+  fs.mkdirSync(path.join(decoded, 'res', 'values-es'), { recursive: true });
+  fs.writeFileSync(
+    path.join(decoded, 'AndroidManifest.xml'),
+    '<manifest><application android:label="@string/app_name"><activity android:name=".Main" android:label="Frever"/></application></manifest>'
+  );
+  fs.writeFileSync(
+    path.join(decoded, 'res', 'values', 'strings.xml'),
+    '<resources><string name="app_name">Frever</string></resources>'
+  );
+  fs.writeFileSync(
+    path.join(decoded, 'res', 'values-es', 'strings.xml'),
+    '<resources><string name="app_name">Frever</string></resources>'
+  );
+
+  const res = patchAppName(decoded, 'FreverS');
+  assert.equal(res.patched, true);
+  assert.equal(res.updatedStrings, 2);
+  const xml = fs.readFileSync(path.join(decoded, 'AndroidManifest.xml'), 'utf8');
+  assert.match(xml, /<application android:label="FreverS">/);
+  assert.match(xml, /<activity android:name="\.Main" android:label="FreverS"\/>/);
+  const sEn = fs.readFileSync(path.join(decoded, 'res', 'values', 'strings.xml'), 'utf8');
+  assert.match(sEn, /<string name="app_name">FreverS<\/string>/);
 });

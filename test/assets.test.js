@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { startTestServer } from './helpers.js';
+import { startTestServer, login, PASSWORD1 } from './helpers.js';
 
 // A minimal UnityFS-looking payload; content is opaque to the server.
 const BUNDLE_BYTES = Buffer.concat([
@@ -123,5 +123,65 @@ describe('asset file delivery', () => {
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('content-type'), 'video/mp4');
     assert.equal(await response.text(), 'local-video-bytes');
+  });
+
+  test('GET /api/assets/index returns AssetBundleIndex with SHA-256, MD5, CRC32, and FileInfo', async () => {
+    const response = await fetch(`${ctx.baseUrl}/api/assets/index`);
+    assert.equal(response.status, 200);
+    const index = await response.json();
+    assert.equal(index.Platform, 'Android');
+    assert.ok(index.Count >= 2);
+    const bundle = index.Items.find((i) => i.BundleName === 'map_party_room');
+    assert.ok(bundle);
+    assert.equal(bundle.Size, BUNDLE_BYTES.length);
+    assert.match(bundle.Sha256, /^[0-9a-f]{64}$/);
+    assert.match(bundle.Md5, /^[0-9a-f]{32}$/);
+    assert.equal(typeof bundle.Crc, 'number');
+    assert.ok(bundle.Crc > 0);
+    assert.equal(bundle.Files[0].Platform, 2);
+  });
+
+  test('GET /api/Cdn/* streams local bundles with Range support', async () => {
+    const full = await fetch(`${ctx.baseUrl}/api/Cdn/Android/map_party_room`);
+    assert.equal(full.status, 200);
+    assert.deepEqual(Buffer.from(await full.arrayBuffer()), BUNDLE_BYTES);
+
+    const partial = await fetch(`${ctx.baseUrl}/api/Cdn/Android/map_party_room`, {
+      headers: { range: 'bytes=0-6' }
+    });
+    assert.equal(partial.status, 206);
+    assert.equal(Buffer.from(await partial.arrayBuffer()).toString('utf8'), 'UnityFS');
+  });
+
+  test('AssetServer FileController Save + GET resolves uploaded main file', async () => {
+    const { json: tok } = await login(ctx.baseUrl, 'creator1', PASSWORD1);
+    assert.ok(tok.access_token);
+
+    const preRes = await fetch(`${ctx.baseUrl}/api/File/PreUploadingUrl`, {
+      headers: { authorization: `Bearer ${tok.access_token}` }
+    });
+    assert.equal(preRes.status, 200);
+    const pre = await preRes.json();
+
+    const fileBytes = Buffer.from('UnityFS\0custom-wardrobe-bundle');
+    const putRes = await fetch(pre.UploadUrl, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: fileBytes
+    });
+    assert.equal(putRes.status, 200);
+
+    const saveRes = await fetch(`${ctx.baseUrl}/api/File/Wardrobe/55/MainFile/Android/Save/${pre.UploadId}`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${tok.access_token}` }
+    });
+    assert.equal(saveRes.status, 200);
+    const saved = await saveRes.json();
+    assert.equal(saved.Ok, true);
+    assert.equal(saved.Size, fileBytes.length);
+
+    const dlRes = await fetch(`${ctx.baseUrl}/api/File/Wardrobe/55/MainFile/Android`);
+    assert.equal(dlRes.status, 200);
+    assert.deepEqual(Buffer.from(await dlRes.arrayBuffer()), fileBytes);
   });
 });

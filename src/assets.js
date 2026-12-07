@@ -119,33 +119,25 @@ function streamFile(res, target, start, end) {
 }
 
 /**
- * Serve /assets/* and /media/*. Returns null when the path is not asset/media
- * traffic so the caller can continue routing; otherwise returns the status and
- * body size for request logging.
+ * Stream any local file with ETag, Last-Modified, Accept-Ranges, Range (206/416),
+ * If-None-Match (304), and HEAD support. Returns null if the target is missing or not a file.
  */
-export function serveAsset(req, res, { requestPath, assetRoot, mediaRoot }) {
-  if (!baseFor(requestPath, assetRoot, mediaRoot)) return null;
-
-  const resolved = resolveAssetPath(requestPath, { assetRoot, mediaRoot });
-  const stat = resolved ? statFile(resolved.target) : null;
-  if (!stat) {
-    const payload = { error: 'not_found', error_description: 'Asset not found' };
-    sendJson(res, 404, payload);
-    return { status: 404, bytes: Buffer.byteLength(JSON.stringify(payload)) };
-  }
+export function serveFileOnDisk(req, res, targetPath, { contentType = null, cacheControl = 'public, max-age=300' } = {}) {
+  const stat = statFile(targetPath);
+  if (!stat) return null;
 
   const etag = etagFor(stat);
   const lastModified = stat.mtime.toUTCString();
   const headers = {
-    'content-type': contentTypeFor(resolved.target),
+    'content-type': contentType || contentTypeFor(targetPath),
     'accept-ranges': 'bytes',
     etag,
     'last-modified': lastModified,
-    'cache-control': 'public, max-age=300'
+    'cache-control': cacheControl
   };
 
   if (req.headers['if-none-match'] === etag) {
-    res.writeHead(304, { etag, 'last-modified': lastModified, 'cache-control': headers['cache-control'] });
+    res.writeHead(304, { etag, 'last-modified': lastModified, 'cache-control': cacheControl });
     res.end();
     return { status: 304, bytes: 0 };
   }
@@ -174,6 +166,24 @@ export function serveAsset(req, res, { requestPath, assetRoot, mediaRoot }) {
     return { status, bytes: 0 };
   }
 
-  streamFile(res, resolved.target, start, end);
+  streamFile(res, targetPath, start, end);
   return { status, bytes: length };
+}
+
+/**
+ * Serve /assets/* and /media/*. Returns null when the path is not asset/media
+ * traffic so the caller can continue routing; otherwise returns the status and
+ * body size for request logging.
+ */
+export function serveAsset(req, res, { requestPath, assetRoot, mediaRoot }) {
+  if (!baseFor(requestPath, assetRoot, mediaRoot)) return null;
+
+  const resolved = resolveAssetPath(requestPath, { assetRoot, mediaRoot });
+  const served = resolved ? serveFileOnDisk(req, res, resolved.target) : null;
+  if (!served) {
+    const payload = { error: 'not_found', error_description: 'Asset not found' };
+    sendJson(res, 404, payload);
+    return { status: 404, bytes: Buffer.byteLength(JSON.stringify(payload)) };
+  }
+  return served;
 }

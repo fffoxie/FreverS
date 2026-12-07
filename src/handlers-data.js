@@ -323,7 +323,7 @@ export function versions() {
 
 export function urls(ctx) {
   authenticate(ctx, false);
-  return { body: servicesUrls() };
+  return { body: servicesUrls(ctx.req) };
 }
 
 export function starCreators(ctx) {
@@ -370,7 +370,7 @@ export function startPackMetadata(ctx) {
 
 export function startPackPreFetch(ctx) {
   authenticate(ctx, false);
-  return negotiateStartPackResponse(ctx.req, buildPreFetchPack(ctx.assetRoot), 'frever.startpack.prefetch.PreFetchPack');
+  return negotiateStartPackResponse(ctx.req, buildPreFetchPack(ctx.assetRoot, ctx.req), 'frever.startpack.prefetch.PreFetchPack');
 }
 
 export function startPackDefaultUserAssets(ctx) {

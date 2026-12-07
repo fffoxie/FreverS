@@ -121,6 +121,8 @@ export function buildState(db) {
       capturedCount = fs.readdirSync(captureDir).filter(f => f.endsWith('.json')).length;
     }
   } catch {}
+  const isTermux = Boolean(process.env.TERMUX_VERSION || fs.existsSync('/data/data/com.termux'));
+  const preferredHost = isTermux ? '127.0.0.1' : (ips[0] || '127.0.0.1');
   return {
     server: { running: true, startedAt, uptimeSeconds: Math.round(process.uptime()), host: config.host, port: config.port, node: process.versions.node, nodeEngineReq },
     capturedCount,
@@ -142,7 +144,7 @@ export function buildState(db) {
     coverage: readCoverage(),
     papk: {
       ...papk,
-      defaultUrl: `http://${ips[0] || '127.0.0.1'}:${config.port}/`,
+      defaultUrl: `http://${preferredHost}:${config.port}/`,
       download: download ? `/dashboard/download/${papk.output}` : null,
       candidates,
       gitignoredCandidates,
@@ -165,7 +167,7 @@ function send(res, status, type, body, headers = {}) {
 
 function isLocalNetwork(req) {
   const remote = (req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
-  return /^(127\.|::1$|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(remote);
+  return /^(127\.|::1$|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.)/.test(remote);
 }
 
 /** Returns { status, bytes } when the request belongs to the dashboard, otherwise null. */
@@ -176,8 +178,15 @@ export async function handleDashboard({ req, res, method, path: p, db, body = {}
     return { status: 204, bytes: 0 };
   }
   if (p === '/' || p === '/dashboard' || p === '/dashboard/') {
-    if (method !== 'GET') return { status: 405, bytes: send(res, 405, 'text/plain', 'method not allowed') };
-    return { status: 200, bytes: send(res, 200, 'text/html; charset=utf-8', renderPage()) };
+    if (method !== 'GET' && method !== 'HEAD') return { status: 405, bytes: send(res, 405, 'text/plain', 'method not allowed') };
+    const html = renderPage();
+    if (method === 'HEAD') {
+      const len = Buffer.byteLength(html);
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'content-length': len, 'cache-control': 'no-store', ...CORS_HEADERS });
+      res.end();
+      return { status: 200, bytes: 0 };
+    }
+    return { status: 200, bytes: send(res, 200, 'text/html; charset=utf-8', html) };
   }
   if (p === '/dashboard/api/state' && method === 'GET') {
     return { status: 200, bytes: send(res, 200, 'application/json', JSON.stringify(buildState(db))) };

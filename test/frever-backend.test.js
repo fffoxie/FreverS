@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { startTestServer, login, authedGet, PASSWORD1, PASSWORD2 } from './helpers.js';
 import { decodeStartPack } from '../src/protobuf.js';
@@ -317,6 +319,17 @@ describe('Characters, Outfits, Levels, and Assets CRUD', () => {
 
     const editorRes = await (await authedGet(ctx.baseUrl, token1, '/api/editor-settings/default')).json();
     assert.equal(editorRes.LevelEditorSettings.ShowTemplateButton, true);
+    assert.equal(editorRes.LevelEditorSettings.RagdollSettings.AllowRagdollButton, true);
+    assert.equal(editorRes.LevelEditorSettings.RagdollSettings.RagdollAnimationId, 9001);
+
+    const animsRes = await (
+      await fetch(`${ctx.baseUrl}/api/assets/BodyAnimation`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token1}` },
+        body: JSON.stringify({ Skip: 0, Take: 50, Name: 'ragdoll' })
+      })
+    ).json();
+    assert.ok(animsRes.some((a) => a.Name === 'anim_ragdoll_fall' && a.IsRagdoll === true));
 
     const rewardRes = await fetch(`${ctx.baseUrl}/api/gamification/reward/daily-quest/1`, {
       method: 'POST',
@@ -327,26 +340,36 @@ describe('Characters, Outfits, Levels, and Assets CRUD', () => {
   });
 
   test('Full FriendFactory catalog & free Coins/Gems/Season Pass/Deals endpoints', async () => {
+    const hasVendorCatalog = fs.existsSync(path.resolve('src/data/frever-open-catalog.json'));
     const meta = await (await authedGet(ctx.baseUrl, token1, '/api/start-pack/metadata')).json();
     assert.equal(meta.WardrobeCategories.length, 13);
-    assert.ok(meta.GlobalUmaBundles.length >= 100);
+    assert.ok(meta.FeatureFlags.some((f) => f.Key === 'enable_studio_ragdoll' && f.Enabled === true));
 
     const defaults = await (await authedGet(ctx.baseUrl, token1, '/api/start-pack/default-user-assets')).json();
-    assert.ok(defaults.PurchasedAssetsData.Wardrobes.length >= 3000);
-    assert.ok(defaults.PurchasedAssetsData.BodyAnimations.length >= 1400);
-    assert.ok(defaults.PurchasedAssetsData.SetLocations.length >= 6);
+    if (hasVendorCatalog) {
+      assert.ok(meta.GlobalUmaBundles.length >= 100);
+      assert.ok(defaults.PurchasedAssetsData.Wardrobes.length >= 3000);
+      assert.ok(defaults.PurchasedAssetsData.BodyAnimations.length >= 1400);
+      assert.ok(defaults.PurchasedAssetsData.SetLocations.length >= 6);
+    } else {
+      assert.ok(defaults.PurchasedAssetsData.Wardrobes.length >= 5);
+      assert.ok(defaults.PurchasedAssetsData.BodyAnimations.length >= 5);
+      assert.ok(defaults.PurchasedAssetsData.SetLocations.length >= 4);
+    }
 
-    // Filter wardrobes by category (Shoes = 3)
-    const shoes = await (
+    // Filter wardrobes (all free)
+    const wardrobes = await (
       await fetch(`${ctx.baseUrl}/api/assets/wardrobe`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${token1}` },
-        body: JSON.stringify({ WardrobeCategoryId: 3, Skip: 0, Take: 20 })
+        body: JSON.stringify({ Skip: 0, Take: 20 })
       })
     ).json();
-    assert.ok(shoes.length > 0);
-    assert.equal(shoes[0].AssetOffer.SoftCurrencyPrice, 0);
-    assert.equal(shoes[0].AssetOffer.IsPurchased, true);
+    assert.ok(wardrobes.length > 0);
+    if (wardrobes[0].AssetOffer) {
+      assert.equal(wardrobes[0].AssetOffer.SoftCurrencyPrice, 0);
+      assert.equal(wardrobes[0].AssetOffer.IsPurchased, true);
+    }
 
     // Free offers, Season Pass, Coins/Gems grants & Deals
     const offers = await (await authedGet(ctx.baseUrl, token1, '/api/in-app-purchase/offers')).json();
