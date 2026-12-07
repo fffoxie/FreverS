@@ -161,6 +161,9 @@ import {
   getPreUploadingUrl,
   getPreConversionUrl,
   saveAssetUploadedFile,
+  getAssetBundleIndex,
+  getAssetFile,
+  getCdnAsset,
   getAssetServerConfigs
 } from './handlers-assets.js';
 import {
@@ -262,6 +265,10 @@ function compilePattern(pattern) {
   const regexBody = pattern
     .split('/')
     .map((segment) => {
+      if (segment === '*') {
+        paramNames.push('wildcard');
+        return '(.*)';
+      }
       if (segment.startsWith(':')) {
         paramNames.push(segment.slice(1));
         return '([^/]+)';
@@ -281,28 +288,28 @@ export const endpoints = [
   {
     id: 'health',
     method: 'GET',
-    paths: ['/health', '/healthz'],
+    paths: ['/health', '/healthz', '/api/health', '/ping', '/api/ping'],
     handler: () => ({ body: { status: 'ok', service: 'frevers', version: '0.1.0' } }),
-    description: 'Local health probe (not called by the game)'
+    description: 'Local health / reachability probe'
   },
   {
     id: 'supported-versions',
     method: 'GET',
-    paths: ['/api/Client/SupportedVersions'],
+    paths: ['/api/Client/SupportedVersions', '/Client/SupportedVersions', '/api/client/SupportedVersions'],
     handler: versions,
     description: 'Startup version compatibility check (CompatibilityService)'
   },
   {
     id: 'client-urls',
     method: 'GET',
-    paths: ['/api/client/urls', '/auth/api/client/urls', '/api/api/client/urls', '/auth/api/api/client/urls'],
+    paths: ['/api/client/urls', '/Client/urls', '/auth/api/client/urls', '/api/api/client/urls', '/auth/api/api/client/urls'],
     handler: urls,
     description: 'Service host list (AuthService.GetServicesUrls)'
   },
   {
     id: 'client-urls-post',
     method: 'POST',
-    paths: ['/api/client/urls', '/auth/api/client/urls'],
+    paths: ['/api/client/urls', '/Client/urls', '/auth/api/client/urls'],
     handler: urls,
     description: 'POST variant of the service host list'
   },
@@ -647,6 +654,19 @@ export const endpoints = [
   // --- Assets & Storage ---
   { id: 'asset-maps', method: 'GET', paths: ['/assets/maps', '/api/assets/maps'], handler: assetMaps, description: 'List studio maps inventory' },
   { id: 'asset-animations', method: 'GET', paths: ['/assets/animations', '/api/assets/animations'], handler: assetAnimations, description: 'List studio animations inventory' },
+  {
+    id: 'asset-bundle-index',
+    method: 'GET',
+    paths: withApiAliases([
+      '/api/assets/index',
+      '/api/assets/bundle-index',
+      '/api/assets/AssetBundleIndex',
+      '/api/AssetBundle/index',
+      '/api/assets/index/:platform'
+    ]),
+    handler: getAssetBundleIndex,
+    description: 'AssetBundleIndex / AssetBundleIndexList discovery manifest with SHA-256, MD5, CRC32 & FileInfo'
+  },
   { id: 'asset-wardrobe-cats', method: 'GET', paths: withApiAliases(['/api/assets/wardrobe/categories/by-gender']), handler: getWardrobeCategoriesByGender, description: 'Wardrobe categories by gender' },
   { id: 'asset-wardrobe-byname', method: 'POST', paths: withApiAliases(['/api/assets/wardrobe/by-name']), handler: getWardrobesByNames, description: 'Wardrobes by name' },
   { id: 'asset-wardrobe-byids', method: 'POST', paths: withApiAliases(['/api/assets/wardrobe/by-ids']), handler: getWardrobesByIds, description: 'Wardrobes by ids' },
@@ -679,11 +699,17 @@ export const endpoints = [
   { id: 'asset-random-scene', method: 'GET', paths: withApiAliases(['/api/assets/random-scene']), handler: getRandomScene, description: 'Get random scene preset' },
 
   { id: 'storage-file-key', method: 'POST', paths: withApiAliases(['/api/StorageFile']), handler: getStorageFileByKey, description: 'Get local storage file URL by key' },
+  { id: 'storage-file-get-key', method: 'GET', paths: ['/api/StorageFile/:key', '/StorageFile/:key'], handler: handleStorageDownload, description: 'Download local storage file by StorageFile key' },
   { id: 'file-upload-init', method: 'POST', paths: withApiAliases(['/api/file/upload']), handler: initFileUpload, description: 'Init local file upload (replaces S3 presigned upload)' },
   { id: 'file-pre-upload', method: 'GET', paths: ['/api/File/PreUploadingUrl', '/File/PreUploadingUrl'], handler: getPreUploadingUrl, description: 'AssetServer pre-uploading URL' },
   { id: 'file-pre-conv', method: 'GET', paths: ['/api/File/PreConversionUrl/:fileExtension', '/File/PreConversionUrl/:fileExtension'], handler: getPreConversionUrl, description: 'AssetServer pre-conversion URL' },
   { id: 'file-save-main', method: 'POST', paths: ['/api/File/:assetType/:id/MainFile/:platform/Save/:uploadId', '/api/File/:assetType/:id/Thumbnail/:resolution/Save/:uploadId'], handler: saveAssetUploadedFile, description: 'AssetServer save main/thumbnail file' },
-  { id: 'asset-server-configs', method: 'GET', paths: ['/api/Configs'], handler: getAssetServerConfigs, description: 'AssetServer configuration' },
+  { id: 'file-get-main-ver', method: 'GET', paths: ['/api/File/:assetType/:id/MainFile/:platform/:version', '/File/:assetType/:id/MainFile/:platform/:version'], handler: getAssetFile, description: 'AssetServer download main file by version' },
+  { id: 'file-get-main', method: 'GET', paths: ['/api/File/:assetType/:id/MainFile/:platform', '/File/:assetType/:id/MainFile/:platform', '/api/File/:assetType/:id/MainFile', '/File/:assetType/:id/MainFile'], handler: getAssetFile, description: 'AssetServer download main file' },
+  { id: 'file-get-thumb-ver', method: 'GET', paths: ['/api/File/:assetType/:id/Thumbnail/:resolution/:version', '/File/:assetType/:id/Thumbnail/:resolution/:version'], handler: getAssetFile, description: 'AssetServer download thumbnail by version' },
+  { id: 'file-get-thumb', method: 'GET', paths: ['/api/File/:assetType/:id/Thumbnail/:resolution', '/File/:assetType/:id/Thumbnail/:resolution'], handler: getAssetFile, description: 'AssetServer download thumbnail' },
+  { id: 'cdn-get', method: 'GET', paths: ['/api/Cdn/*', '/Cdn/*', '/cdn/*'], handler: getCdnAsset, description: 'AssetServer CDN asset delivery with Range & ETag' },
+  { id: 'asset-server-configs', method: 'GET', paths: ['/api/Configs', '/Configs'], handler: getAssetServerConfigs, description: 'AssetServer configuration' },
   { id: 'storage-upload-put', method: 'PUT', paths: ['/storage/upload/:key'], handler: handleStorageUpload, description: 'Upload binary file to local storage' },
   { id: 'storage-download-get', method: 'GET', paths: ['/storage/:key', '/transcoding/api/GetResultFile/:key'], handler: handleStorageDownload, description: 'Download file from local storage' },
 
@@ -851,7 +877,7 @@ const paramRoutes = [];
 
 for (const endpoint of endpoints) {
   for (const candidate of endpoint.paths) {
-    if (candidate.includes(':')) {
+    if (candidate.includes(':') || candidate.includes('*')) {
       paramRoutes.push({ endpoint, ...compilePattern(candidate) });
     } else {
       const key = `${endpoint.method}:${candidate.toLowerCase()}`;
@@ -866,14 +892,13 @@ export function normalizePath(pathname) {
   return value;
 }
 
-export function matchEndpoint(method, pathname) {
-  const path = normalizePath(pathname);
-  const staticHit = staticRouteMap.get(`${method}:${path.toLowerCase()}`);
+function lookupDirectEndpoint(method, targetPath) {
+  const staticHit = staticRouteMap.get(`${method}:${targetPath.toLowerCase()}`);
   if (staticHit) return { endpoint: staticHit, params: {} };
 
   for (const route of paramRoutes) {
     if (route.endpoint.method !== method) continue;
-    const match = route.regex.exec(path);
+    const match = route.regex.exec(targetPath);
     if (match) {
       const params = {};
       route.paramNames.forEach((name, idx) => {
@@ -882,10 +907,35 @@ export function matchEndpoint(method, pathname) {
       return { endpoint: route.endpoint, params };
     }
   }
+  return null;
+}
+
+const BRIDGE_PREFIX_RE = /^\/(?:4\.\d+(?:\.\d+)?|v\d+|auth|client|main|assetmanager|asset-manager|asset|notification|social|video|chat|transcoding)(?=\/)/i;
+
+export function matchEndpoint(method, pathname) {
+  const reqPath = normalizePath(pathname);
+  const lookupMethod = method === 'HEAD' ? 'GET' : method;
+
+  const direct = lookupDirectEndpoint(lookupMethod, reqPath);
+  if (direct) return direct;
+
+  // Handle Frever Bridge client version/service prefixes such as /4.0.5/api/Client/SupportedVersions,
+  // /client/api/client/urls, /auth/4.0.5/api/..., or duplicated /api/api/... segments.
+  let candidate = reqPath;
+  for (let i = 0; i < 3; i += 1) {
+    let next = candidate.replace(/^\/api\/api(?=\/)/i, '/api');
+    if (next === candidate) {
+      next = candidate.replace(BRIDGE_PREFIX_RE, '');
+    }
+    if (!next || next === candidate) break;
+    candidate = next;
+    const hit = lookupDirectEndpoint(lookupMethod, candidate);
+    if (hit) return hit;
+  }
 
   // The auth base URL could not be reconstructed exactly (auth/<version>).
   // Any POST that ends in /connect/token is the token endpoint.
-  if (method === 'POST' && /\/connect\/token$/i.test(path)) {
+  if (method === 'POST' && /\/connect\/token$/i.test(reqPath)) {
     return { endpoint: { id: 'token-suffix', handler: login, description: 'Token endpoint (suffix alias)' }, params: {} };
   }
   return null;

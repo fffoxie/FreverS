@@ -29,7 +29,7 @@ jadx-res/
 cpp2il_out/
 
 # Local database, logs, and output
-data/
+/data/
 output/
 logs/
 *.db

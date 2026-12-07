@@ -307,6 +307,25 @@ export function openDatabase(dbPath = config.dbPath) {
       content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS asset_files (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      asset_type TEXT NOT NULL,
+      asset_id INTEGER NOT NULL,
+      file_kind TEXT NOT NULL DEFAULT 'MainFile',
+      platform TEXT NOT NULL DEFAULT 'Android',
+      resolution TEXT NOT NULL DEFAULT '',
+      version TEXT NOT NULL DEFAULT '1',
+      upload_id TEXT,
+      storage_key TEXT NOT NULL,
+      size INTEGER NOT NULL DEFAULT 0,
+      content_type TEXT NOT NULL DEFAULT 'application/octet-stream',
+      sha256 TEXT NOT NULL DEFAULT '',
+      md5 TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      UNIQUE(asset_type, asset_id, file_kind, platform, resolution)
+    );
+    CREATE INDEX IF NOT EXISTS asset_files_lookup ON asset_files(asset_type, asset_id);
   `);
 
   // Safe migrations for existing databases

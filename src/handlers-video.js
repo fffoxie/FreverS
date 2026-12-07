@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { authenticate } from './handlers-auth.js';
 import { HttpError } from './http.js';
-import { videoInfoDto, crewDto, groupShortInfo, getPublicBaseUrl, safeJsonParse } from './models.js';
+import { videoInfoDto, crewDto, groupShortInfo, requestBaseUrl, safeJsonParse } from './models.js';
 import { getTemplates, getSongs, paginate } from './catalog.js';
 
 // --- Videos & Feeds ---
@@ -12,7 +12,7 @@ function queryVideos(ctx, whereClause = 'is_deleted = 0 AND access = 0', params 
   const skip = ctx.url.searchParams.get('skip') || 0;
   const take = ctx.url.searchParams.get('take') || ctx.url.searchParams.get('takeNext') || 20;
   const rows = ctx.db.prepare(`SELECT * FROM videos WHERE ${whereClause} ORDER BY id DESC`).all(...params);
-  return { body: paginate(rows, skip, take).map((row) => videoInfoDto(row, { db: ctx.db, viewerGroupId })) };
+  return { body: paginate(rows, skip, take).map((row) => videoInfoDto(row, { db: ctx.db, viewerGroupId, req: ctx.req })) };
 }
 
 export function getTrendingVideos(ctx) {
@@ -44,7 +44,7 @@ export function getMyFriendsVideos(ctx) {
        ORDER BY v.id DESC`
     )
     .all(user.group_id, user.group_id);
-  return { body: rows.map((row) => videoInfoDto(row, { db: ctx.db, viewerGroupId })) };
+  return { body: rows.map((row) => videoInfoDto(row, { db: ctx.db, viewerGroupId, req: ctx.req })) };
 }
 
 export function getMyFollowingVideos(ctx) {
@@ -58,7 +58,7 @@ export function getMyFollowingVideos(ctx) {
        ORDER BY v.id DESC`
     )
     .all(user.group_id);
-  return { body: rows.map((row) => videoInfoDto(row, { db: ctx.db, viewerGroupId })) };
+  return { body: rows.map((row) => videoInfoDto(row, { db: ctx.db, viewerGroupId, req: ctx.req })) };
 }
 
 export function getGroupVideos(ctx) {
@@ -102,14 +102,15 @@ export function getVideoInfo(ctx) {
   const viewer = authenticate(ctx, false);
   const row = ctx.db.prepare('SELECT * FROM videos WHERE id = ? AND is_deleted = 0').get(Number(ctx.params.videoId));
   if (!row) throw new HttpError(404, 'Video not found');
-  return { body: videoInfoDto(row, { db: ctx.db, viewerGroupId: viewer ? Number(viewer.group_id) : null }) };
+  return { body: videoInfoDto(row, { db: ctx.db, viewerGroupId: viewer ? Number(viewer.group_id) : null, req: ctx.req }) };
 }
 
 export function getVideoPlayerUrl(ctx) {
   authenticate(ctx, false);
+  const b = requestBaseUrl(ctx.req);
   const row = ctx.db.prepare('SELECT * FROM videos WHERE id = ? AND is_deleted = 0').get(Number(ctx.params.videoId));
   if (!row) throw new HttpError(404, 'Video not found');
-  const fileUrl = row.file_url || `${getPublicBaseUrl()}/media/video_${row.id}.mp4`;
+  const fileUrl = row.file_url || `${b}/media/video_${row.id}.mp4`;
   return {
     status: 200,
     rawBody: Buffer.from(fileUrl, 'utf8'),
@@ -119,17 +120,18 @@ export function getVideoPlayerUrl(ctx) {
 
 export function getVideoViewInfo(ctx) {
   authenticate(ctx, false);
+  const b = requestBaseUrl(ctx.req);
   const row = ctx.db.prepare('SELECT * FROM videos WHERE id = ? AND is_deleted = 0').get(Number(ctx.params.videoId));
   if (!row) throw new HttpError(404, 'Video not found');
-  const fileUrl = row.file_url || `${getPublicBaseUrl()}/media/video_${row.id}.mp4`;
-  const thumbUrl = row.thumbnail_url || `${getPublicBaseUrl()}/media/thumb_${row.id}.jpg`;
+  const fileUrl = row.file_url || `${b}/media/video_${row.id}.mp4`;
+  const thumbUrl = row.thumbnail_url || `${b}/media/thumb_${row.id}.jpg`;
   return {
     body: {
       Id: Number(row.id),
       GroupId: Number(row.group_id),
       LevelId: row.level_id ? Number(row.level_id) : null,
-      RedirectUrl: `${getPublicBaseUrl()}/video/${row.id}/view`,
-      SharingUrl: `${getPublicBaseUrl()}/video/watch/v-${row.id}`,
+      RedirectUrl: `${b}/video/${row.id}/view`,
+      SharingUrl: `${b}/video/watch/v-${row.id}`,
       PlayerUrl: fileUrl,
       ThumbnailUrl: thumbUrl,
       SingleFileVideoUrl: fileUrl,
@@ -140,15 +142,16 @@ export function getVideoViewInfo(ctx) {
 
 export function getVideoSharingInfo(ctx) {
   authenticate(ctx, false);
+  const b = requestBaseUrl(ctx.req);
   const row = ctx.db.prepare('SELECT * FROM videos WHERE id = ? AND is_deleted = 0').get(Number(ctx.params.videoId));
   if (!row) throw new HttpError(404, 'Video not found');
-  const fileUrl = row.file_url || `${getPublicBaseUrl()}/media/video_${row.id}.mp4`;
-  const thumbUrl = row.thumbnail_url || `${getPublicBaseUrl()}/media/thumb_${row.id}.jpg`;
+  const fileUrl = row.file_url || `${b}/media/video_${row.id}.mp4`;
+  const thumbUrl = row.thumbnail_url || `${b}/media/thumb_${row.id}.jpg`;
   return {
     body: {
       VideoId: Number(row.id),
-      SharingUrl: `${getPublicBaseUrl()}/video/watch/v-${row.id}`,
-      SharedPlayerUrl: `${getPublicBaseUrl()}/video/${row.id}/player-url`,
+      SharingUrl: `${b}/video/watch/v-${row.id}`,
+      SharedPlayerUrl: `${b}/video/${row.id}/player-url`,
       PlayerUrl: fileUrl,
       ThumbnailUrl: thumbUrl,
       ViewsCount: Number(row.views_count || 0),
@@ -182,10 +185,11 @@ export function videoViewPage(ctx) {
 export function initVideoUpload(ctx) {
   const user = authenticate(ctx, true);
   const uploadId = randomUUID();
+  const b = requestBaseUrl(ctx.req);
   return {
     body: {
       UploadId: uploadId,
-      UploadUrl: `${getPublicBaseUrl()}/storage/upload/${uploadId}`,
+      UploadUrl: `${b}/storage/upload/${uploadId}`,
       GroupId: Number(user.group_id)
     }
   };
@@ -204,7 +208,7 @@ export function completeVideoUpload(ctx) {
   const hashtags = JSON.stringify(body.Hashtags ?? body.hashtags ?? []);
   const mentions = JSON.stringify(body.Mentions ?? body.mentions ?? []);
   const taggedGroups = JSON.stringify(body.TaggedGroups ?? body.taggedGroups ?? []);
-  const fileUrl = `${getPublicBaseUrl()}/storage/${encodeURIComponent(uploadId)}`;
+  const fileUrl = `${requestBaseUrl(ctx.req)}/storage/${encodeURIComponent(uploadId)}`;
 
   const info = ctx.db
     .prepare(
@@ -225,7 +229,7 @@ export function initTranscodingUpload(ctx) {
   return {
     body: {
       TranscodingId: transcodingId,
-      TranscodingFileUploadUrl: `${getPublicBaseUrl()}/storage/upload/${transcodingId}`,
+      TranscodingFileUploadUrl: `${requestBaseUrl(ctx.req)}/storage/upload/${transcodingId}`,
       GroupId: Number(user.group_id)
     }
   };
@@ -238,7 +242,7 @@ export function completeTranscoding(ctx) {
     body: {
       Ok: true,
       TranscodingId: transcodingId,
-      ConvertedFileUrl: `${getPublicBaseUrl()}/storage/${encodeURIComponent(transcodingId)}`
+      ConvertedFileUrl: `${requestBaseUrl(ctx.req)}/storage/${encodeURIComponent(transcodingId)}`
     }
   };
 }
@@ -277,7 +281,7 @@ export function likeVideo(ctx) {
         .run(video.group_id, 'NewLike', JSON.stringify({ VideoId: videoId, GroupId: Number(user.group_id), Nickname: user.nickname }));
     }
   }
-  return { body: videoInfoDto(ctx.db.prepare('SELECT * FROM videos WHERE id = ?').get(videoId), { db: ctx.db, viewerGroupId: Number(user.group_id) }) };
+  return { body: videoInfoDto(ctx.db.prepare('SELECT * FROM videos WHERE id = ?').get(videoId), { db: ctx.db, viewerGroupId: Number(user.group_id), req: ctx.req }) };
 }
 
 export function unlikeVideo(ctx) {
@@ -289,7 +293,7 @@ export function unlikeVideo(ctx) {
   }
   const row = ctx.db.prepare('SELECT * FROM videos WHERE id = ?').get(videoId);
   if (!row) throw new HttpError(404, 'Video not found');
-  return { body: videoInfoDto(row, { db: ctx.db, viewerGroupId: Number(user.group_id) }) };
+  return { body: videoInfoDto(row, { db: ctx.db, viewerGroupId: Number(user.group_id), req: ctx.req }) };
 }
 
 export function updateVideoAccess(ctx) {
@@ -299,7 +303,7 @@ export function updateVideoAccess(ctx) {
   ctx.db.prepare('UPDATE videos SET access = ? WHERE id = ? AND group_id = ?').run(access, videoId, user.group_id);
   const row = ctx.db.prepare('SELECT * FROM videos WHERE id = ?').get(videoId);
   if (!row) throw new HttpError(404, 'Video not found');
-  return { body: videoInfoDto(row, { db: ctx.db, viewerGroupId: Number(user.group_id) }) };
+  return { body: videoInfoDto(row, { db: ctx.db, viewerGroupId: Number(user.group_id), req: ctx.req }) };
 }
 
 export function patchVideo(ctx) {
@@ -310,7 +314,7 @@ export function patchVideo(ctx) {
   const desc = ctx.body?.Description ?? ctx.body?.description ?? row.description;
   const allowRemix = ctx.body?.AllowRemix !== undefined ? (ctx.body.AllowRemix ? 1 : 0) : row.is_remixable;
   ctx.db.prepare('UPDATE videos SET description = ?, is_remixable = ? WHERE id = ?').run(desc, allowRemix, videoId);
-  return { body: videoInfoDto(ctx.db.prepare('SELECT * FROM videos WHERE id = ?').get(videoId), { db: ctx.db, viewerGroupId: Number(user.group_id) }) };
+  return { body: videoInfoDto(ctx.db.prepare('SELECT * FROM videos WHERE id = ?').get(videoId), { db: ctx.db, viewerGroupId: Number(user.group_id), req: ctx.req }) };
 }
 
 export function pinVideo(ctx, pinned) {

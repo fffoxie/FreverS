@@ -26,8 +26,9 @@ function errorPayload(error) {
   };
 }
 
-function sendEndpointResult(res, result) {
+function sendEndpointResult(res, result, method = 'GET') {
   const status = result.status || 200;
+  const isHead = method === 'HEAD';
   if (result.rawBody !== undefined) {
     const body = Buffer.isBuffer(result.rawBody) ? result.rawBody : Buffer.from(String(result.rawBody));
     res.writeHead(status, {
@@ -36,8 +37,8 @@ function sendEndpointResult(res, result) {
       'cache-control': 'no-store',
       ...(result.headers || {})
     });
-    res.end(body);
-    return { status, bytes: body.length };
+    res.end(isHead ? undefined : body);
+    return { status, bytes: isHead ? 0 : body.length };
   }
   if (status === 204) {
     res.writeHead(204, {
@@ -56,8 +57,8 @@ function sendEndpointResult(res, result) {
     'cache-control': 'no-store',
     ...(result.headers || {})
   });
-  res.end(body);
-  return { status, bytes: body.length };
+  res.end(isHead ? undefined : body);
+  return { status, bytes: isHead ? 0 : body.length };
 }
 
 export function createApp({ dbPath = globalConfig.dbPath, seed = globalConfig.seed } = {}) {
@@ -110,16 +111,23 @@ export function createApp({ dbPath = globalConfig.dbPath, seed = globalConfig.se
             raw: parsed.raw,
             db,
             assetRoot,
+            mediaRoot,
             storageRoot,
             params: match.params,
             logNote: ''
           };
           const result = await match.endpoint.handler(ctx);
           if (!result) throw new Error(`Handler for ${match.endpoint.id} returned no result`);
-          const sent = sendEndpointResult(res, result);
-          status = sent.status;
-          bytes = sent.bytes;
-          note = ctx.logNote || '';
+          if (result.streamed) {
+            status = result.status || 200;
+            bytes = result.bytes || 0;
+            note = ctx.logNote || 'asset';
+          } else {
+            const sent = sendEndpointResult(res, result, method);
+            status = sent.status;
+            bytes = sent.bytes;
+            note = ctx.logNote || '';
+          }
         } else {
           const asset = serveAsset(req, res, { requestPath: reqPath, assetRoot, mediaRoot });
           if (asset) {
@@ -192,16 +200,23 @@ export function createApp({ dbPath = globalConfig.dbPath, seed = globalConfig.se
               raw: parsed.raw,
               db,
               assetRoot,
+              mediaRoot,
               storageRoot,
               params: match.params,
               logNote: ''
             };
             const result = await match.endpoint.handler(ctx);
             if (!result) throw new Error(`Handler for ${match.endpoint.id} returned no result`);
-            const sent = sendEndpointResult(res, result);
-            status = sent.status;
-            bytes = sent.bytes;
-            note = ctx.logNote || '';
+            if (result.streamed) {
+              status = result.status || 200;
+              bytes = result.bytes || 0;
+              note = ctx.logNote || 'asset';
+            } else {
+              const sent = sendEndpointResult(res, result, method);
+              status = sent.status;
+              bytes = sent.bytes;
+              note = ctx.logNote || '';
+            }
           }
         }
       }

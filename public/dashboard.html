@@ -249,6 +249,7 @@ li { margin: 4px 0; }
     <div class="card">
       <label for="papk-url" class="muted" style="display:block; margin-bottom:4px">Server address baked into APK (max 36 chars):</label>
       <input id="papk-url" type="url" inputmode="url" autocomplete="off" placeholder="http://127.0.0.1:3000/">
+      <div id="papk-url-presets" style="display:flex; gap:6px; margin-top:6px; flex-wrap:wrap"></div>
 
       <label style="display:flex; align-items:flex-start; gap:8px; margin-top:10px; cursor:pointer">
         <input id="papk-gitignore" type="checkbox" style="width:18px; height:18px; margin-top:2px">
@@ -418,6 +419,10 @@ function selectCandidatePath(p) {
   $('papk-apkpath').value = p;
 }
 
+function selectPapkUrl(url) {
+  $('papk-url').value = url;
+}
+
 function copyLanUrl() {
   if (currentLanIp) {
     if (window.FreverSBridge && window.FreverSBridge.copyText) {
@@ -485,6 +490,17 @@ function render(s) {
     $('papk-url').value = s.papk.defaultUrl;
     inited = true;
   }
+  const loopbackUrl = 'http://127.0.0.1:' + s.server.port + '/';
+  const presetUrls = [
+    { label: 'This Phone (' + loopbackUrl + ')', url: loopbackUrl }
+  ];
+  if (s.lan && s.lan.length) {
+    const lanUrl = 'http://' + s.lan[0] + ':' + s.server.port + '/';
+    presetUrls.push({ label: 'Wi-Fi / LAN (' + lanUrl + ')', url: lanUrl });
+  }
+  $('papk-url-presets').innerHTML = presetUrls.map((p) =>
+    '<button type="button" onclick="selectPapkUrl(\'' + esc(p.url) + '\')" style="width:auto; margin-top:0; min-height:32px; padding:4px 10px; font-size:0.78rem">' + esc(p.label) + '</button>'
+  ).join('');
 
   const candidates = s.papk.candidates || [];
   if (candidates.length > 0) {

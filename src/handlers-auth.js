@@ -46,9 +46,9 @@ function createLocalCharacterForUser(db, user) {
   return ensureUserStarterData(db, user);
 }
 
-export function issueSessionTokens(db, user) {
+export function issueSessionTokens(db, user, req = null) {
   const issued = createRefreshToken(db, user.id, config.refreshTokenTtlSeconds);
-  return tokenResponse(issueAccessToken(user), issued.token);
+  return tokenResponse(issueAccessToken(user), issued.token, req);
 }
 
 export async function login(ctx) {
@@ -61,7 +61,7 @@ export async function login(ctx) {
     const user = consumeRefreshToken(ctx.db, refreshToken);
     if (!user) throw new HttpError(400, 'Invalid refresh token', 'invalid_grant');
     setActiveAccountId(ctx.db, user.id);
-    return { body: issueSessionTokens(ctx.db, user) };
+    return { body: issueSessionTokens(ctx.db, user, ctx.req) };
   }
 
   if (grantType === 'email_auth_token' || grantType === 'phone_number_token') {
@@ -78,7 +78,7 @@ export async function login(ctx) {
       });
     }
     setActiveAccountId(ctx.db, user.id);
-    return { body: issueSessionTokens(ctx.db, user) };
+    return { body: issueSessionTokens(ctx.db, user, ctx.req) };
   }
 
   if (grantType !== 'password') {
@@ -103,7 +103,7 @@ export async function login(ctx) {
   if (basic) ctx.logNote = `client=${basic.clientId}`;
   setActiveAccountId(ctx.db, user.id);
 
-  return { body: issueSessionTokens(ctx.db, user) };
+  return { body: issueSessionTokens(ctx.db, user, ctx.req) };
 }
 
 export async function registerAccount(ctx) {
@@ -136,7 +136,7 @@ export async function registerAccount(ctx) {
     analyticsEnabled
   });
   setActiveAccountId(ctx.db, user.id);
-  return { body: issueSessionTokens(ctx.db, user) };
+  return { body: issueSessionTokens(ctx.db, user, ctx.req) };
 }
 
 export async function updateTemporaryAccount(ctx) {
@@ -165,7 +165,7 @@ export async function updateTemporaryAccount(ctx) {
       .run(username, username, email, birthDate, user.id);
   }
   const updated = findUserById(ctx.db, user.id);
-  return { body: issueSessionTokens(ctx.db, updated) };
+  return { body: issueSessionTokens(ctx.db, updated, ctx.req) };
 }
 
 export async function updateAccount(ctx) {
@@ -243,7 +243,7 @@ export async function loginWithExternal(ctx) {
     user = createLocalAccount(ctx.db, { username, password: 'external' });
   }
   setActiveAccountId(ctx.db, user.id);
-  return { body: issueSessionTokens(ctx.db, user) };
+  return { body: issueSessionTokens(ctx.db, user, ctx.req) };
 }
 
 export async function updateUsername(ctx) {
@@ -339,7 +339,7 @@ export async function registerTemporaryAccount(ctx) {
     }
   }
   setActiveAccountId(ctx.db, user.id);
-  return { body: issueSessionTokens(ctx.db, user) };
+  return { body: issueSessionTokens(ctx.db, user, ctx.req) };
 }
 
 export async function switchAccount(ctx) {
@@ -363,7 +363,7 @@ export async function switchAccount(ctx) {
   setActiveAccountId(ctx.db, user.id);
   return {
     body: {
-      ...issueSessionTokens(ctx.db, user),
+      ...issueSessionTokens(ctx.db, user, ctx.req),
       activeAccount: {
         id: Number(user.id),
         groupId: Number(user.group_id),

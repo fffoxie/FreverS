@@ -17,6 +17,8 @@ const HOSTS = [
   'https://dev.frever-api.com/'
 ];
 
+const BARE_HOSTS = HOSTS.map((h) => h.replace(/\/+$/, ''));
+
 export function patchMetadata(buffer, newUrl) {
   if (buffer.readUInt32LE(0) !== 0xfab11baf) throw new Error('not a global-metadata.dat (bad magic)');
   const tableOffset = buffer.readInt32LE(8);
@@ -24,6 +26,8 @@ export function patchMetadata(buffer, newUrl) {
   const dataOffset = buffer.readInt32LE(16);
   const dataSize = buffer.readInt32LE(20);
   const wanted = new Map(HOSTS.map((h) => [h, false]));
+  const bareWanted = new Set(BARE_HOSTS);
+  const bareNewUrl = String(newUrl).replace(/\/+$/, '');
   const report = [];
   for (let i = 0; i < tableSize / 8; i++) {
     const entry = tableOffset + i * 8;
@@ -32,16 +36,26 @@ export function patchMetadata(buffer, newUrl) {
     if (length < 20 || length > 64 || rel + length > dataSize) continue;
     const start = dataOffset + rel;
     const text = buffer.toString('utf8', start, start + length);
-    if (!wanted.has(text)) continue;
-    wanted.set(text, true);
-    if (newUrl.length > length) {
-      report.push({ host: text, patched: false, reason: `new URL (${newUrl.length}) longer than literal (${length})` });
-      continue;
+    if (wanted.has(text)) {
+      wanted.set(text, true);
+      if (newUrl.length > length) {
+        report.push({ host: text, patched: false, reason: `new URL (${newUrl.length}) longer than literal (${length})` });
+        continue;
+      }
+      buffer.fill(0, start, start + length);
+      buffer.write(newUrl, start, 'utf8');
+      buffer.writeUInt32LE(newUrl.length, entry);
+      report.push({ host: text, patched: true, oldLength: length, newLength: newUrl.length });
+    } else if (bareWanted.has(text)) {
+      if (bareNewUrl.length > length) {
+        report.push({ host: text, patched: false, reason: `new URL (${bareNewUrl.length}) longer than literal (${length})` });
+        continue;
+      }
+      buffer.fill(0, start, start + length);
+      buffer.write(bareNewUrl, start, 'utf8');
+      buffer.writeUInt32LE(bareNewUrl.length, entry);
+      report.push({ host: text, patched: true, oldLength: length, newLength: bareNewUrl.length });
     }
-    buffer.fill(0, start, start + length);
-    buffer.write(newUrl, start, 'utf8');
-    buffer.writeUInt32LE(newUrl.length, entry);
-    report.push({ host: text, patched: true, oldLength: length, newLength: newUrl.length });
   }
   for (const [host, seen] of wanted) if (!seen) report.push({ host, patched: false, reason: 'literal not found' });
   return report;

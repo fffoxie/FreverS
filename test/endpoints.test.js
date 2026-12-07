@@ -364,8 +364,37 @@ describe('method variants', () => {
       })
     });
     assert.equal(response.status, 200);
-    assert.ok((await response.json()).access_token);
+    const json = await response.json();
+    assert.ok(json.access_token);
+  });
+
+  test('version/service prefixes and HEAD probes succeed for startup connection', async () => {
+    const verPrefixed = await fetch(`${ctx.baseUrl}/4.0.5/api/Client/SupportedVersions`);
+    assert.equal(verPrefixed.status, 200);
+    assert.ok((await verPrefixed.json()).FreverMaxVersion);
+
+    const svcPrefixed = await authedGet(ctx.baseUrl, token, '/client/api/client/urls');
+    assert.equal(svcPrefixed.status, 200);
+    const urlsJson = await svcPrefixed.json();
+    assert.equal(urlsJson.Main, ctx.baseUrl);
+
+    const fwdRes = await fetch(`${ctx.baseUrl}/api/client/urls`, {
+      headers: {
+        authorization: `Bearer ${token}`,
+        'x-forwarded-host': '192.168.1.44:8080',
+        'x-forwarded-proto': 'http'
+      }
+    });
+    assert.equal(fwdRes.status, 200);
+    const fwdJson = await fwdRes.json();
+    assert.equal(fwdJson.Client, 'http://192.168.1.44:8080');
+
+    const headPing = await fetch(`${ctx.baseUrl}/ping`, { method: 'HEAD' });
+    assert.equal(headPing.status, 200);
+    assert.equal((await headPing.arrayBuffer()).byteLength, 0);
+
+    const headVer = await fetch(`${ctx.baseUrl}/api/Client/SupportedVersions`, { method: 'HEAD' });
+    assert.equal(headVer.status, 200);
   });
 });
-
 });

@@ -1,18 +1,20 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { authenticate } from './handlers-auth.js';
 import { HttpError } from './http.js';
+import { serveFileOnDisk } from './assets.js';
 import {
   characterDto,
   characterInfoDto,
   outfitFullInfo,
   levelFullInfo,
   levelShortDto,
-  getPublicBaseUrl,
+  requestBaseUrl,
   safeJsonParse
 } from './models.js';
 import {
+  buildAssetBundleIndex,
   getWardrobes,
   getWardrobeCategories,
   getSetLocations,
@@ -567,10 +569,11 @@ export function getStorageFileByKey(ctx) {
   authenticate(ctx, false);
   const key = String(ctx.body?.Key || ctx.body?.key || 'local');
   const row = ctx.db.prepare('SELECT * FROM storage_files WHERE key = ?').get(key);
+  const base = requestBaseUrl(ctx.req);
   return {
     body: {
       Key: key,
-      Url: `${getPublicBaseUrl()}/storage/${encodeURIComponent(key)}`,
+      Url: `${base}/storage/${encodeURIComponent(key)}`,
       Size: row ? Number(row.size) : 0
     }
   };
@@ -579,12 +582,13 @@ export function getStorageFileByKey(ctx) {
 export function initFileUpload(ctx) {
   const user = authenticate(ctx, true);
   const uploadId = randomUUID();
+  const base = requestBaseUrl(ctx.req);
   return {
     body: {
       UploadId: uploadId,
-      UploadUrl: `${getPublicBaseUrl()}/storage/upload/${uploadId}`,
+      UploadUrl: `${base}/storage/upload/${uploadId}`,
       Key: uploadId,
-      FileUrl: `${getPublicBaseUrl()}/storage/${uploadId}`,
+      FileUrl: `${base}/storage/${uploadId}`,
       GroupId: Number(user.group_id)
     }
   };
@@ -596,14 +600,15 @@ export function handleStorageUpload(ctx) {
   const storageRoot = ctx.storageRoot || path.join(path.dirname(ctx.assetRoot || '.'), 'storage');
   fs.mkdirSync(storageRoot, { recursive: true });
   const target = path.join(storageRoot, rawKey);
-  fs.writeFileSync(target, ctx.raw || Buffer.alloc(0));
+  const data = ctx.raw || Buffer.alloc(0);
+  fs.writeFileSync(target, data);
   ctx.db
     .prepare(
       `INSERT OR REPLACE INTO storage_files (key, upload_id, group_id, size, content_type)
        VALUES (?, ?, ?, ?, ?)`
     )
-    .run(rawKey, rawKey, user ? user.group_id : null, (ctx.raw || []).length, ctx.req.headers['content-type'] || 'application/octet-stream');
-  return { status: 200, body: { ok: true, key: rawKey, size: (ctx.raw || []).length } };
+    .run(rawKey, rawKey, user ? user.group_id : null, data.length, ctx.req.headers['content-type'] || 'application/octet-stream');
+  return { status: 200, body: { ok: true, key: rawKey, size: data.length } };
 }
 
 export function handleStorageDownload(ctx) {
@@ -614,22 +619,36 @@ export function handleStorageDownload(ctx) {
     throw new HttpError(404, 'Stored file not found');
   }
   const row = ctx.db.prepare('SELECT content_type FROM storage_files WHERE key = ?').get(rawKey);
-  return {
-    status: 200,
-    rawBody: fs.readFileSync(target),
-    contentType: row?.content_type || 'application/octet-stream'
-  };
+  const served = serveFileOnDisk(ctx.req, ctx.res, target, {
+    contentType: row?.content_type || 'application/octet-stream',
+    cacheControl: 'public, max-age=300'
+  });
+  if (!served) throw new HttpError(404, 'Stored file not found');
+  return { streamed: true, ...served };
 }
 
 // --- AssetServer Compatibility Routes (FileController, CdnController, ConfigsController) ---
 
+export function getAssetBundleIndex(ctx) {
+  authenticate(ctx, false);
+  const platform = String(ctx.params?.platform || ctx.url.searchParams.get('platform') || 'Android').trim() || 'Android';
+  return {
+    body: buildAssetBundleIndex(ctx.assetRoot, {
+      db: ctx.db,
+      platform,
+      req: ctx.req
+    })
+  };
+}
+
 export function getPreUploadingUrl(ctx) {
   authenticate(ctx, true);
   const uploadId = randomUUID();
+  const base = requestBaseUrl(ctx.req);
   return {
     body: {
       UploadId: uploadId,
-      UploadUrl: `${getPublicBaseUrl()}/storage/upload/${uploadId}`,
+      UploadUrl: `${base}/storage/upload/${uploadId}`,
       Key: uploadId
     }
   };
@@ -639,11 +658,12 @@ export function getPreConversionUrl(ctx) {
   authenticate(ctx, true);
   const uploadId = randomUUID();
   const ext = ctx.params?.fileExtension || 'mp4';
+  const base = requestBaseUrl(ctx.req);
   return {
     body: {
       UploadId: uploadId,
-      UploadUrl: `${getPublicBaseUrl()}/storage/upload/${uploadId}`,
-      ConversionUrl: `${getPublicBaseUrl()}/transcoding/api/Convert?uploadId=${uploadId}&ext=${encodeURIComponent(ext)}`,
+      UploadUrl: `${base}/storage/upload/${uploadId}`,
+      ConversionUrl: `${base}/transcoding/api/Convert?uploadId=${uploadId}&ext=${encodeURIComponent(ext)}`,
       FileExtension: ext
     }
   };
@@ -651,15 +671,147 @@ export function getPreConversionUrl(ctx) {
 
 export function saveAssetUploadedFile(ctx) {
   const user = authenticate(ctx, true);
+  const assetType = String(ctx.params?.assetType || 'Asset');
+  const assetId = Number(ctx.params?.id || 0);
+  const isThumb = /\/Thumbnail\//i.test(ctx.path);
+  const fileKind = isThumb ? 'Thumbnail' : 'MainFile';
+  const platform = isThumb ? '' : String(ctx.params?.platform || 'Android');
+  const resolution = isThumb ? String(ctx.params?.resolution || '512x512') : '';
+  const uploadId = decodeURIComponent(String(ctx.params?.uploadId || '')).replace(/[^A-Za-z0-9._-]/g, '_');
+
+  const storageRoot = ctx.storageRoot || path.join(path.dirname(ctx.assetRoot || '.'), 'storage');
+  let size = 0;
+  let contentType = 'application/octet-stream';
+  let sha256 = '';
+  let md5 = '';
+  if (uploadId) {
+    const storedRow = ctx.db.prepare('SELECT * FROM storage_files WHERE key = ? OR upload_id = ?').get(uploadId, uploadId);
+    const filePath = path.join(storageRoot, storedRow?.key || uploadId);
+    if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+      const buf = fs.readFileSync(filePath);
+      size = buf.length;
+      contentType = storedRow?.content_type || contentType;
+      sha256 = createHash('sha256').update(buf).digest('hex');
+      md5 = createHash('md5').update(buf).digest('hex');
+    } else if (storedRow) {
+      size = Number(storedRow.size || 0);
+      contentType = storedRow.content_type || contentType;
+    }
+  }
+
+  ctx.db
+    .prepare(
+      `INSERT INTO asset_files (asset_type, asset_id, file_kind, platform, resolution, version, upload_id, storage_key, size, content_type, sha256, md5)
+       VALUES (?, ?, ?, ?, ?, '1', ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(asset_type, asset_id, file_kind, platform, resolution)
+       DO UPDATE SET upload_id = excluded.upload_id, storage_key = excluded.storage_key, size = excluded.size, content_type = excluded.content_type, sha256 = excluded.sha256, md5 = excluded.md5`
+    )
+    .run(assetType, assetId, fileKind, platform, resolution, uploadId, uploadId, size, contentType, sha256, md5);
+
+  const base = requestBaseUrl(ctx.req);
+  const url = isThumb
+    ? `${base}/api/File/${encodeURIComponent(assetType)}/${assetId}/Thumbnail/${encodeURIComponent(resolution)}/1`
+    : `${base}/api/File/${encodeURIComponent(assetType)}/${assetId}/MainFile/${encodeURIComponent(platform)}/1`;
+
   return {
     body: {
       Ok: true,
-      AssetType: ctx.params?.assetType || 'Asset',
-      AssetId: Number(ctx.params?.id || 0),
-      UploadId: ctx.params?.uploadId || '',
+      AssetType: assetType,
+      AssetId: assetId,
+      FileKind: fileKind,
+      Platform: platform || null,
+      Resolution: resolution || null,
+      Version: '1',
+      UploadId: uploadId,
+      Url: url,
+      Size: size,
+      Hash: sha256,
+      Md5: md5,
       GroupId: Number(user.group_id)
     }
   };
+}
+
+function safeResolveUnder(rootDir, relativePath) {
+  if (!rootDir || !relativePath) return null;
+  let decoded;
+  try {
+    decoded = decodeURIComponent(String(relativePath));
+  } catch {
+    return null;
+  }
+  if (decoded.includes('\0')) return null;
+  const resolvedRoot = path.resolve(rootDir);
+  const target = path.resolve(resolvedRoot, `.${decoded.startsWith('/') ? decoded : `/${decoded}`}`);
+  const rootPrefix = resolvedRoot.endsWith(path.sep) ? resolvedRoot : `${resolvedRoot}${path.sep}`;
+  if (target !== resolvedRoot && !target.startsWith(rootPrefix)) return null;
+  return fs.existsSync(target) && fs.statSync(target).isFile() ? target : null;
+}
+
+export function getAssetFile(ctx) {
+  authenticate(ctx, false);
+  const assetType = String(ctx.params?.assetType || 'Asset');
+  const assetId = Number(ctx.params?.id || 0);
+  const isThumb = /\/Thumbnail\//i.test(ctx.path);
+  const fileKind = isThumb ? 'Thumbnail' : 'MainFile';
+  const platform = isThumb ? '' : String(ctx.params?.platform || 'Android');
+  const resolution = isThumb ? String(ctx.params?.resolution || '512x512') : '';
+  const storageRoot = ctx.storageRoot || path.join(path.dirname(ctx.assetRoot || '.'), 'storage');
+
+  const row = ctx.db
+    .prepare(
+      `SELECT * FROM asset_files
+       WHERE LOWER(asset_type) = LOWER(?) AND asset_id = ? AND file_kind = ?
+         AND (? = '' OR LOWER(platform) = LOWER(?))
+         AND (? = '' OR resolution = ?)
+       ORDER BY id DESC LIMIT 1`
+    )
+    .get(assetType, assetId, fileKind, platform, platform, resolution, resolution);
+
+  if (row && row.storage_key) {
+    const storedTarget = path.join(storageRoot, row.storage_key);
+    const served = serveFileOnDisk(ctx.req, ctx.res, storedTarget, {
+      contentType: row.content_type || 'application/octet-stream'
+    });
+    if (served) return { streamed: true, ...served };
+  }
+
+  // Fallback: check bundles/<platform>/<name_or_id> or thumbs/<name_or_id>
+  if (ctx.assetRoot) {
+    const candidates = isThumb
+      ? [`thumbs/${assetType}_${assetId}.png`, `thumbs/${assetId}.png`, `thumbs/${assetType}_${assetId}.jpg`]
+      : [`bundles/${platform}/${assetType}_${assetId}`, `bundles/${platform}/${assetId}`, `bundles/${assetId}`];
+    for (const rel of candidates) {
+      const target = safeResolveUnder(ctx.assetRoot, rel);
+      if (target) {
+        const served = serveFileOnDisk(ctx.req, ctx.res, target);
+        if (served) return { streamed: true, ...served };
+      }
+    }
+  }
+
+  throw new HttpError(404, 'Asset file not found');
+}
+
+export function getCdnAsset(ctx) {
+  authenticate(ctx, false);
+  const rel = String(ctx.params?.wildcard || ctx.params?.key || '');
+  if (!rel) throw new HttpError(404, 'CDN asset not found');
+  const storageRoot = ctx.storageRoot || path.join(path.dirname(ctx.assetRoot || '.'), 'storage');
+  const roots = [
+    path.join(ctx.assetRoot || '.', 'bundles'),
+    ctx.assetRoot,
+    storageRoot,
+    ctx.mediaRoot
+  ];
+  for (const r of roots) {
+    const target = safeResolveUnder(r, rel);
+    if (target) {
+      const served = serveFileOnDisk(ctx.req, ctx.res, target);
+      if (served) return { streamed: true, ...served };
+    }
+  }
+  throw new HttpError(404, 'CDN asset not found');
 }
 
 export function getAssetServerConfigs(ctx) {

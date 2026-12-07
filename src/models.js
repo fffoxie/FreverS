@@ -14,6 +14,16 @@ function base() {
   return runtimeBaseUrl;
 }
 
+export function requestBaseUrl(req = null) {
+  if (!req || !req.headers) return runtimeBaseUrl;
+  const fwdProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+  const fwdHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+  const rawHost = fwdHost || String(req.headers.host || '').trim();
+  if (!rawHost) return runtimeBaseUrl;
+  const proto = fwdProto === 'https' || fwdProto === 'http' ? fwdProto : 'http';
+  return `${proto}://${rawHost}`.replace(/\/+$/, '');
+}
+
 export function safeJsonParse(raw, fallback) {
   if (raw === null || raw === undefined || raw === '') return fallback;
   if (typeof raw === 'object') return raw;
@@ -28,7 +38,8 @@ export function supportedVersions() {
   return { ...config.supportedVersions };
 }
 
-export function tokenResponse(accessToken, refreshToken) {
+export function tokenResponse(accessToken, refreshToken, req = null) {
+  const b = requestBaseUrl(req);
   return {
     access_token: accessToken,
     refresh_token: refreshToken,
@@ -36,30 +47,31 @@ export function tokenResponse(accessToken, refreshToken) {
     token_type: 'Bearer',
     expires_in: config.accessTokenTtlSeconds,
     // TokenResponse fields recovered from Bridge.Authorization.TokenResponse.
-    server_url: base(),
-    asset_server: base(),
-    transcoding_server: base(),
-    video_server: base(),
-    social_server: base(),
-    notification_server: base(),
-    client_server: base(),
-    chat_server: base(),
-    assetmanager_server: base()
+    server_url: b,
+    asset_server: b,
+    transcoding_server: b,
+    video_server: b,
+    social_server: b,
+    notification_server: b,
+    client_server: b,
+    chat_server: b,
+    assetmanager_server: b
   };
 }
 
-export function servicesUrls() {
+export function servicesUrls(req = null) {
+  const b = requestBaseUrl(req);
   // Models.Client.ServicesUrls (exact 9 keys expected by existing tests & Bridge SDK)
   return {
-    Main: base(),
-    Asset: base(),
-    Transcoding: base(),
-    Video: base(),
-    Social: base(),
-    Notification: base(),
-    AssetManager: base(),
-    Chat: base(),
-    Client: base()
+    Main: b,
+    Asset: b,
+    Transcoding: b,
+    Video: b,
+    Social: b,
+    Notification: b,
+    AssetManager: b,
+    Chat: b,
+    Client: b
   };
 }
 
@@ -336,7 +348,8 @@ export function myProfile(user, db = null) {
   };
 }
 
-export function videoInfoDto(row, { db = null, viewerGroupId = null } = {}) {
+export function videoInfoDto(row, { db = null, viewerGroupId = null, req = null } = {}) {
+  const b = requestBaseUrl(req);
   const ownerRow = db ? db.prepare('SELECT * FROM users WHERE group_id = ?').get(row.group_id) : null;
   const ownerMainChar =
     db && ownerRow?.main_character_id
@@ -349,8 +362,8 @@ export function videoInfoDto(row, { db = null, viewerGroupId = null } = {}) {
   const owner = ownerRow
     ? groupShortInfo(ownerRow, ownerMainChar)
     : { Id: Number(row.group_id), Nickname: `user_${row.group_id}`, MainCharacterId: null, MainCharacterFiles: [] };
-  const fileUrl = row.file_url || `${base()}/media/video_${row.id}.mp4`;
-  const thumbnailUrl = row.thumbnail_url || `${base()}/media/thumb_${row.id}.jpg`;
+  const fileUrl = row.file_url || `${b}/media/video_${row.id}.mp4`;
+  const thumbnailUrl = row.thumbnail_url || `${b}/media/thumb_${row.id}.jpg`;
 
   return {
     Id: Number(row.id),
@@ -404,8 +417,8 @@ export function videoInfoDto(row, { db = null, viewerGroupId = null } = {}) {
     FileUrl: fileUrl,
     ThumbnailUrl: thumbnailUrl,
     SignedFileUrl: fileUrl,
-    RedirectUrl: `${base()}/video/${row.id}/view`,
-    SharingUrl: `${base()}/video/watch/v-${row.id}`,
+    RedirectUrl: `${b}/video/${row.id}/view`,
+    SharingUrl: `${b}/video/watch/v-${row.id}`,
     Links: {
       video: fileUrl,
       thumbnail: thumbnailUrl
